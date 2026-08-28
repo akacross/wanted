@@ -90,9 +90,12 @@ not anticipate:
 Callers wired up: `wanted.lua` retries `attach()` from its main loop at 1 Hz
 until it lands (guarded on the API existing, so an older runtime copy still
 loads); `autobind.lua:2120` now calls `rp.detect(servername)` with its old
-inline `find("Paraiso")` as the fallback. `lib/autobind/chat.lua:1662` still
-has its own selector - it maps servers to autobind's handler tables and covers
-Lawless, which has no rp profile - so it is left alone until there is one.
+inline `find("Paraiso")` as the fallback. `lib/autobind/chat.lua` now selects
+its handler table by `rp.profileId()` too (rp 0.2.1 added a Lawless profile,
+which was the only thing keeping it separate). Detection-only for Lawless: it
+carries the mute pattern it effectively had before, since it ran Horizon's, but
+not the welcome or org-line formats - inheriting those risked the worse failure
+of matching and producing a wrong identity.
 
 ### R2. `akacross.textdraw` - the pool reader - DONE
 

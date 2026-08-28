@@ -354,6 +354,20 @@ local function renderList()
         'The colour of the suspect at the top of the list.')
 
     --[[
+        Only where the server HAS a panel to hide. On Horizon the listing
+        arrives in chat and the handlers already suppress it, so the toggle
+        would be a control with nothing behind it.
+    ]]
+    local src = activeSource()
+    if src and src.hidesPanel then
+        styleM.toggle("Hide server's panel", 'wtdHidePanel', Wanted.HidePanel, 1)
+        imgui_funcs.CustomTooltip(
+            "This server draws its own wanted panel, and this mod draws the same\n" ..
+            'list. Hide theirs so there is one list on screen instead of two.\n' ..
+            'Turning this off puts their panel back.')
+    end
+
+    --[[
         THE WHOLE SECTION IS ABOUT SENDING, so it only exists on a server this
         mod sends to. On Paraiso the list arrives in a textdraw the server keeps
         up to date; the timer would control nothing and the tick - which flashes

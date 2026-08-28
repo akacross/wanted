@@ -46,6 +46,9 @@ local M = {
     -- the settings panel reads `periodic` as well.
     sends    = true,
     periodic = false,
+    -- this server draws a panel of its own, so the settings tab offers the
+    -- toggle for hiding it; a chat-listing source has nothing to hide
+    hidesPanel = true,
     command  = '/wanted',
 }
 
@@ -63,6 +66,33 @@ local wantedM = require('wanted.wanted')
 ]]
 local PANEL = {x = 544.5, y = 165.8, tolerance = 1.5}
 local EMPTY_TEXT = 'No wanted players'
+
+--[[
+    THE WHOLE PANEL, not just the row of data.
+
+    The server draws it as four textdraws, and once this mod is rendering the
+    same list as an overlay they are a duplicate sitting on the same screen.
+    Hiding only the data row would leave the frame around an empty box, so all
+    four go.
+
+        data   the suspects. Blanked, never deleted - it is the data feed, and
+               a zeroed letter size still reads back through GetString.
+        rule   a 2x91 box used as a vertical line, text "_"
+        date   "August 24, 2026"
+        title  "~r~~h~Wanted List"
+
+    MATCHED BY POSITION, because not one of these ids is stable. The data row
+    was 2120, then 2123. The chrome was 95/96/97 in two captures and 103/104/105
+    in a third - even the low ids move. The positions have been identical in
+    every capture, and SA-MP textdraw coordinates live in a fixed 640x480 space,
+    so they do not shift with the player's resolution either.
+]]
+local PANEL_PARTS = {
+    {role = 'data',  x = 544.5, y = 165.8},
+    {role = 'rule',  x = 590.0, y = 140.0},
+    {role = 'date',  x = 591.0, y = 142.0},
+    {role = 'title', x = 590.0, y = 152.0},
+}
 
 --[[
     THE TOP OF THE SCALE IS WORDS, NOT STARS.
@@ -179,6 +209,21 @@ end
 -- ---------------------------------------------------------------------------
 local watcher
 local visible = false        -- is the panel up, as far as we can tell
+
+--[[
+    The hide sweep is rate limited separately from the watcher's, and more
+    slowly: the panel's parts do not change once they exist, so this is only
+    looking for a panel that appeared without an RPC we saw, or reacting to the
+    user flipping a toggle.
+
+    DECLARED HERE, above start() and tick(), not next to the code that uses it.
+    Lua resolves a name the compiler has not seen yet as a GLOBAL, so
+    `lastHideSweep = -math.huge` inside start() would have quietly written a
+    global and left the real local untouched - no error, just a sweep that
+    never re-armed.
+]]
+local HIDE_SWEEP = 1.0
+local lastHideSweep = -math.huge
 local attempts = 0
 local lastToggle = -math.huge
 
@@ -226,10 +271,55 @@ local function onPanelLost()
     visible = false
 end
 
+local function near(x, y, part)
+    return x and y
+       and math.abs(x - part.x) <= PANEL.tolerance
+       and math.abs(y - part.y) <= PANEL.tolerance
+end
+
+--- The data row - what the watcher reads.
 local function matches(_, _, x, y)
-    if not x or not y then return false end
-    return math.abs(x - PANEL.x) <= PANEL.tolerance
-       and math.abs(y - PANEL.y) <= PANEL.tolerance
+    return near(x, y, PANEL_PARTS[1])
+end
+
+--- Any of the four, for hiding. Returns the role, or nil.
+local function panelRole(x, y)
+    for _, part in ipairs(PANEL_PARTS) do
+        if near(x, y, part) then return part.role end
+    end
+    return nil
+end
+
+--[[
+    Hiding the server's copy.
+
+    Two mechanisms, for the same reason reading needs two: the panel's CREATION
+    arrives as an RPC, which is the clean moment to blank it - it is never
+    drawn even once, so there is no flicker on the frame it appears - but a
+    panel that was already up when this script loaded sends nothing at all, and
+    only a sweep will find it.
+
+    Gated on the overlay actually being on. Hiding the server's panel while
+    drawing nothing of our own would leave the user with no list and no
+    explanation, which is worse than a duplicate.
+]]
+local function wantHidden()
+    return Wanted.HidePanel[0] and Wanted.Enabled[0] and true or false
+end
+
+local function isPanelPart(_, _, x, y) return panelRole(x, y) ~= nil end
+
+local function syncHiding()
+    if not wantHidden() then
+        -- covers the user switching either toggle off, and stop()
+        td.restoreAll()
+        return
+    end
+    -- limit, so the sweep stops as soon as all four are accounted for instead
+    -- of walking the rest of the pool every time
+    for _, hit in ipairs(td.find(isPanelPart, {limit = #PANEL_PARTS})) do
+        td.hide(hit.id)
+    end
 end
 
 function M.start()
@@ -241,6 +331,9 @@ function M.start()
         log      = deps.log,
     }
     visible, attempts, lastToggle = false, 0, -math.huge
+    -- so a freshly started source sweeps immediately rather than sitting out
+    -- the interval left over from whenever it last ran
+    lastHideSweep = -math.huge
     -- The number on a row is a wanted level here, not a count of charges.
     if wantedM.setChargeLabel then wantedM.setChargeLabel('level') end
     return M
@@ -249,6 +342,9 @@ end
 function M.stop()
     watcher = nil
     visible = false
+    -- Give the server's panel back. Unloading this mod, or switching servers,
+    -- must not leave a hole where the user's own display used to be.
+    td.restoreAll()
     -- The server's panel is deliberately LEFT AS IT IS. It is the user's
     -- display and they toggled it (or we did, to read it); silently closing it
     -- on unload would be this mod reaching into something it does not own.
@@ -290,6 +386,11 @@ function M.tick(now)
     now = now or deps.clock()
     if watcher then watcher:tick(now) end
     ensureVisible(now)
+
+    if (now - lastHideSweep) >= HIDE_SWEEP then
+        lastHideSweep = now
+        syncHiding()
+    end
 end
 
 --[[
@@ -300,10 +401,45 @@ end
     and this only observes.
 ]]
 function M.feedTextDraw(id, data)
-    if not watcher or type(data) ~= 'table' then return end
+    if type(data) ~= 'table' then return end
     local pos = data.position
-    if not pos or not matches(id, data.text, pos.x, pos.y) then return end
-    watcher:feed(id, data.text)
+    if not pos then return end
+
+    local role = panelRole(pos.x, pos.y)
+    if not role then return end
+
+    --[[
+        MODIFIED, NOT SUPPRESSED - all four the same way.
+
+        `return false` would drop the RPC so the client never creates the
+        textdraw at all, and for the rule, date and title that would work:
+        nothing reads them. Two reasons it is not what happens here.
+
+        One, it cannot be done to the data row regardless. The panel's content
+        arrives by SetString, which sends no RPC this hook can see - that is
+        why the reconcile sweep exists. Suppress the creation and there is no
+        pool entry for SetString to update and nothing for GetString to read,
+        so the list would freeze on whatever the creation RPC happened to
+        carry. The row has to EXIST; it just has to be invisible.
+
+        Two, and this is what settles the other three: a suppressed textdraw
+        cannot be given back. Turn the hide setting off while the panel is up
+        and a blanked textdraw is restored on the next sweep, whereas a
+        suppressed one simply is not there - the user would get the list back
+        with no frame or title around it until they toggled the whole panel off
+        and on again. Blanking keeps all four symmetric and restorable.
+
+        `text` is untouched: it is still the data feed.
+    ]]
+    -- position forwarded: the watcher matches on it, and the RPC is the only
+    -- place it is available before the pool entry exists
+    if role == 'data' and watcher then watcher:feed(id, data.text, pos.x, pos.y) end
+
+    if wantHidden() then
+        -- blanked in the RPC, so it is never drawn even once - no flicker on
+        -- the frame it appears
+        return {id, td.blankRpc(data)}
+    end
 end
 
 --[[
@@ -326,6 +462,10 @@ end
 --- A reconnect invalidates every textdraw id from the previous session.
 function M.reset()
     visible, attempts, lastToggle = false, 0, -math.huge
+    lastHideSweep = -math.huge
+    -- ids from the previous session mean nothing now, so drop the bookkeeping
+    -- rather than trying to restore slots that have been recycled
+    td.restoreAll()
     if watcher then watcher:reset() end
     return M
 end

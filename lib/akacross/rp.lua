@@ -66,7 +66,7 @@
 ]]
 
 local rp = {}
-rp._VERSION = '0.2.0'
+rp._VERSION = '0.2.1'
 
 local CLAIM = 'rp.stats'
 
@@ -111,6 +111,39 @@ rp.profiles.prp = {
 }
 
 --[[
+    Lawless is DETECTION ONLY - deliberately no patterns.
+
+    autobind has a handler table for it, so something has to be able to say
+    "this is Lawless"; but its mute line, its welcome and its stats format have
+    never been captured, and inheriting Horizon's would be a guess that fails
+    silently (a welcome that never matches means /stats is never asked for,
+    which is the exact bug detection was added to fix).
+
+    feed() reads every pattern group behind an `if`, so a profile with none
+    simply derives nothing until someone captures them. That is honest: no
+    identity is better than a wrong one.
+]]
+rp.profiles.lrp = {
+    id = 'lrp',
+    name = 'Lawless Roleplay',
+    match = 'Lawless',
+    statsCommand = '/stats',
+    --[[
+        The one pattern that IS carried over, and only because autobind had it
+        before this profile existed: with no lrp profile, Lawless ran Horizon's,
+        so it had mute detection. The wording is SA-MP boilerplate that Paraiso
+        shares verbatim, so keeping it preserves what worked and costs nothing
+        if Lawless words it differently - an unmatched pattern is the same as
+        no pattern.
+
+        `welcome` and `orgLine` are deliberately NOT carried: those are
+        server-specific formats, and inheriting Horizon's risked the worse
+        failure of matching and producing a WRONG identity.
+    ]]
+    muted = rp.profiles.hrp.muted,
+}
+
+--[[
     Detection order. A list, not `pairs(rp.profiles)`, for two reasons: hash
     order is not stable between runs, so an overlapping pair of `match` strings
     would resolve differently on different launches; and the order is a
@@ -119,7 +152,7 @@ rp.profiles.prp = {
     Appending a profile here is what makes it detectable - `rp.profiles.x`
     alone only makes it selectable by hand.
 ]]
-rp.profileOrder = {rp.profiles.hrp, rp.profiles.prp}
+rp.profileOrder = {rp.profiles.hrp, rp.profiles.prp, rp.profiles.lrp}
 
 -- ------------------------------------------------------------------- state
 local state = {
