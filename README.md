@@ -16,6 +16,8 @@ The server is detected from its name and the right reader is selected on
 connect. On a server neither reader knows, the mod goes quiet rather than
 guessing - it will not send a command a server has no answer for.
 
+![The wanted settings window](media/menu.png)
+
 ## Install
 
 Drop the contents of the zip into your `moonloader` folder. Everything it
