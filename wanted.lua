@@ -1,6 +1,6 @@
 script_name("wanted")
 script_description("Live wanted list for LEO. Reads Horizon's /wanted listing or Paraiso's wanted textdraw, and draws either as one overlay.")
-script_version("0.2.1")
+script_version("0.2.2")
 script_authors("akacross")
 script_url("https://akacross.net/")
 
@@ -226,6 +226,43 @@ local sourceHrpM  = modules.sourceHrpM
 local sourcePrpM  = modules.sourcePrpM
 
 local new = imgui.new
+
+--[[
+    THE ACCENT, AND THE TITLE BAR FILL - the whole theme change for this mod.
+
+    akacross.style 0.5.0 takes the accent pair as parameters, and deriveAccentColors
+    pushes it through the section headings, the card edge and title, the
+    checkmarks, the slider grabs, the tab highlights and the registry's default
+    title bar. The metrics, the greys and the rounding stay the shared theme's,
+    so this mod keeps tracking that file rather than drifting from a copy. There
+    is no palette here.
+
+    TWO COLOURS, BECAUSE THERE ARE TWO JOBS. ACCENT is the LIVE mark - check
+    marks, slider grabs, the section headings, the card edge - and it is meant
+    to be bright, because those are small. ACCENT_DIM is the RESTING FILL:
+    tabs, headers, hover states, borders, separators. Those are large areas,
+    and painting them at full accent turns a selected tab into a solid bar of
+    pure colour with the label sitting on top of it. #1C6E78 is autofps's own
+    dim half of the same pair, so this is that palette rather than a guess.
+
+    style.apply takes both (0.5.0); pass one and it behaves like 0.4.0, pass
+    none and the shared purple pair is unchanged.
+
+    {r,g,b} floats: that is what style.toAccent takes (it also accepts an ImVec4
+    out of a colour picker, which is how autobind feeds it a user setting). A
+    hex integer is silently ignored and the shared purple comes back. Each mod
+    declares its own pair rather than reading one from akacross.style, because
+    autobind's accent is a USER SETTING - the shared module owns the role split,
+    not the hue.
+
+    TITLEBAR_FILL is the second argument. window 0.3.0's default onTitleBar lets
+    the bar fill default to the ACTIVE ACCENT, which renders as a solid cyan
+    strip; the look this matches puts the dark panel colour there and keeps the
+    accent for things that are actually live.
+]]
+local ACCENT = {0x3A / 255, 0xCF / 255, 0xDE / 255}          -- autofps cyan #3ACFDE
+local ACCENT_DIM = {0x1C / 255, 0x6E / 255, 0x78 / 255}      -- the resting fill, #1C6E78
+local TITLEBAR_FILL = imgui.ImVec4(0x1A / 255, 0x20 / 255, 0x29 / 255, 1.0)  -- #1A2029
 
 -- akacross.functions does setfenv(1, extra_funcs), so everything that LOOKS
 -- like a global definition in that file (keycheck, PressTypes, formatTimeSeconds,
@@ -819,7 +856,7 @@ uiScaleDirty = false
 function commitUIScale()
     scaleM.recompute(Settings.uiScale[0])
     rebuildFontAtlas()
-    pcall(function() require('akacross.style').apply() end)
+    pcall(function() require('akacross.style').apply(ACCENT, ACCENT_DIM) end)
     buildScaledConstants()
     if windows then windows:buildSizes() end
 end
@@ -867,14 +904,33 @@ imgui.OnInitialize(function()
             :format(shortName:upper(), uiM.unavailableReason() or 'unknown reason'))
     end
 
-    require('akacross.style').apply()
+    require('akacross.style').apply(ACCENT, ACCENT_DIM)
 end)
 
 local mousePos = imgui.ImVec2(0, 0)
 local noBackground = imgui.ImVec4(0, 0, 0, 0)
 local overlayMinSize = imgui.ImVec2(0, 0)
 
-windows = windowM.new{screenRes = screenRes, mousePos = mousePos}
+windows = windowM.new{
+    screenRes = screenRes,
+    mousePos = mousePos,
+    -- The registry's own bar, with the fill passed in - see TITLEBAR_FILL above.
+    -- Overlays never reach this: the registry only calls the hook for windows
+    -- whose `overlay` flag is false.
+    onTitleBar = function(name, title)
+        local e = windows and windows:get(name)
+        if not e then return end
+        local h = e.titlebarHeight and e.titlebarHeight[0]
+        require('akacross.style').titleBar{
+            title = title,
+            color = TITLEBAR_FILL,
+            -- the number the drag zone uses, so what you can see and what you
+            -- can grab stay one rectangle
+            scaledHeight = (h and h > 0) and h or nil,
+            onClose = function() e.open[0] = false end,
+        }
+    end,
+}
 
 -- ---------------------------------------------------------------------------
 -- The wanted overlay
@@ -993,7 +1049,7 @@ windows:add('Charges', {
     pos = Windows.positions.Charges,
     pivot = imgui.ImVec2(0.5, 0.5),
     size = imgui.ImVec2(CHARGES_DESIGN.w, CHARGES_DESIGN.h),
-    flags = imgui.WindowFlags.NoResize + imgui.WindowFlags.NoCollapse
+    flags = imgui.WindowFlags.NoResize + imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoTitleBar
         + imgui.WindowFlags.NoSavedSettings,
     borderSize = new.float(1),
     dragging = new.bool(true),
@@ -1015,7 +1071,21 @@ windows:add('Charges', {
 -- ---------------------------------------------------------------------------
 -- Settings window
 -- ---------------------------------------------------------------------------
-local SETTINGS_DESIGN = {w = 640, h = 600}  -- tall enough for the Window tab to show its whole preview without scrolling
+--[[
+    Sized by the Window tab, which is the tallest: seven rows of overlay
+    appearance and then a LIVE preview of the overlay drawn at the overlay's own
+    baked face. 600 no longer covered it - the fifth demo line and the row of
+    stars under it sat below the fold behind a scrollbar - so this is measured
+    again rather than inherited.
+
+    The preview's height follows Wanted.OverlayScale and Wanted.Padding, so no
+    fixed height can promise it always fits; 650 covers the defaults, and a user
+    who scales the list up gets the scrollbar that case actually wants. The
+    other four tabs carry dead space under their last row, which is what a
+    fixed-size tabbed window costs when one panel holds a variable-height
+    element.
+]]
+local SETTINGS_DESIGN = {w = 640, h = 650}
 local settingsBody = imgui.ImVec2(0, 0)
 
 -- ---------------------------------------------------------------------------
@@ -1223,7 +1293,7 @@ windows:add('Wanted Settings', {
     pos = Windows.positions.Settings,
     pivot = imgui.ImVec2(0.5, 0.5),
     size = imgui.ImVec2(SETTINGS_DESIGN.w, SETTINGS_DESIGN.h),
-    flags = imgui.WindowFlags.NoResize + imgui.WindowFlags.NoCollapse
+    flags = imgui.WindowFlags.NoResize + imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoTitleBar
         + imgui.WindowFlags.NoSavedSettings,
     borderSize = new.float(1),
     dragging = new.bool(true),
@@ -1405,6 +1475,9 @@ local lastFired = {}
     onWindowMessage and this is it.
 ]]
 function onWindowMessage(msg, wparam, lparam)
+    -- Escape closes the top menu instead of opening the game's pause screen.
+    if windowM.escapeKey(msg, wparam, lparam) then return end
+
     if msg == 7 then
         stateM.feedFocus(true)
     elseif msg == 8 then
