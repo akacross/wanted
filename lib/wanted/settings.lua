@@ -40,9 +40,9 @@
     slider is what forced the cramped three-widget rows in the first place.
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
 
-local imgui  = require('mimgui')
+local imgui  = require('akacross.mimgui')
 local scaleM = require('akacross.scale')
 local styleM = require('akacross.style')
 local colors = require('akacross.colors')

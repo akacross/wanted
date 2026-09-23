@@ -29,43 +29,28 @@
     crash class.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.1.1' }
 
-local imgui = require('mimgui')
+local imgui = require('akacross.mimgui')
 local uiM   = require('wanted.ui')
 
 -- imgui_funcs is a plain table of drawing helpers (TextColoredRGB parses the
 -- {RRGGBB} colour tags the server and this list both use).
 local imgui_funcs = require('akacross.imgui_funcs')
-
-local MAX_PLAYERS = 1004
+local playerM = require('akacross.player')
 
 --[[
-    The two player-id guards, carried from autobind.utils rather than depended
-    on - utils is autobind-owned and pulls in its config paths and log files.
-    These are eight lines and they are the chokepoint every native call in this
-    file goes through.
+    Player-id guards come from akacross.player rather than autobind.utils:
+    utils is autobind-owned and pulls in its config paths and log files. The
+    shared player module is the chokepoint every native call here goes through.
 
     The `id >= 0` test MUST run before sampIsPlayerConnected: the native indexes
     the SA-MP player pool without bounds-checking, so a negative id is an
     out-of-bounds read, not a false return.
 ]]
-local function isValidPlayerId(id)
-    return type(id) == 'number' and id >= 0 and id < MAX_PLAYERS and sampIsPlayerConnected(id)
-end
-
-local function safeGetPlayerColor(id, default)
-    if isValidPlayerId(id) then return sampGetPlayerColor(id) end
-    return default or 0xFFFFFFFF
-end
-
---- Nickname -> player id, or nil when not streamed. Normalises the native's
---- -1 sentinel to nil so `if id then` guards behave at the call sites.
-local function resolvePlayerId(nick)
-    local id = sampGetPlayerIdByNickname(nick)
-    if type(id) == 'number' and id >= 0 and id < MAX_PLAYERS then return id end
-    return nil
-end
+local isValidPlayerId = playerM.isValidId
+local safeGetPlayerColor = playerM.color
+local resolvePlayerId = playerM.resolveId
 
 M.isValidPlayerId   = isValidPlayerId
 M.safeGetPlayerColor = safeGetPlayerColor
