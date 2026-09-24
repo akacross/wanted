@@ -1,6 +1,6 @@
 script_name("wanted")
 script_description("Live wanted list for LEO. Reads Horizon's /wanted listing or Paraiso's wanted textdraw, and draws either as one overlay.")
-script_version("0.2.4")
+script_version("0.2.5")
 script_authors("akacross")
 script_url("https://akacross.net/")
 
@@ -1029,20 +1029,19 @@ windows:add('Charges', {
 -- Settings window
 -- ---------------------------------------------------------------------------
 --[[
-    Sized by the Window tab, which is the tallest: seven rows of overlay
-    appearance and then a LIVE preview of the overlay drawn at the overlay's own
-    baked face. 600 no longer covered it - the fifth demo line and the row of
-    stars under it sat below the fold behind a scrollbar - so this is measured
-    again rather than inherited.
+    Sized by the List tab, the tallest now that the preview has a tab of its
+    own: three sections and the reset row come to about 375px of body at 1.00x,
+    measured in moondev. The window around it (title, status card, tab strip,
+    footer) is another ~180px, so 560 fits List exactly; 568 leaves ~18px
+    between its last row and the footer line, which exact-fit did not.
 
-    The preview's height follows Wanted.OverlayScale and Wanted.Padding, so no
-    fixed height can promise it always fits; 650 covers the defaults, and a user
-    who scales the list up gets the scrollbar that case actually wants. The
-    other four tabs carry dead space under their last row, which is what a
-    fixed-size tabbed window costs when one panel holds a variable-height
-    element.
+    It was 650 while the Window tab also carried the live preview, whose height
+    follows Wanted.OverlayScale and Wanted.Padding. Every other tab paid for
+    that with ~100px of dead space under its last row. The Preview tab still
+    scrolls if the list is scaled up far enough, which is where a scrollbar
+    belongs.
 ]]
-local SETTINGS_DESIGN = {w = 640, h = 650}
+local SETTINGS_DESIGN = {w = 640, h = 568}
 
 -- ---------------------------------------------------------------------------
 -- The status card
@@ -1161,7 +1160,7 @@ local INTERFACE_OPTS = {
     },
     notes = {
         'Each scale bakes its own face; the list ignores the menu slider by design.',
-        "The list's border, padding and alignment are on the Wanted List tab.",
+        "The list's border, padding and alignment are on the Window tab.",
     },
 }
 

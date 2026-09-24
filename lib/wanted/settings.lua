@@ -40,7 +40,7 @@
     slider is what forced the cramped three-widget rows in the first place.
 ]]
 
-local M = { _VERSION = '0.2.1' }
+local M = { _VERSION = '0.2.2' }
 
 local imgui  = require('akacross.mimgui')
 local scaleM = require('akacross.scale')
@@ -305,7 +305,8 @@ end
 
       List    what the list contains and how often it refreshes
       Expiry  how long a suspect lingers after they come off it
-      Window  what the box looks like, with the preview under it
+      Window  what the box looks like
+      Preview the box itself, in every state, with those settings applied
       (Keybinds and Interface stay with the entry - they are shared modules)
 
     Exported as data, the same shape reports uses, so the entry's tab bar is a
@@ -499,27 +500,30 @@ local function renderWindow()
 
     imgui.Spacing()
     imgui.TextDisabled('Drag the list with the mouse while this window is open.')
+end
 
-    -- The preview lives HERE, under the controls that change it, rather than at
-    -- the bottom of one long tab where editing a colour meant scrolling to see
-    -- what it did.
+--[[
+    The preview has a tab of its own. Sharing the Window tab made that tab the
+    tallest thing in the menu, so the whole menu was sized for it and every
+    other tab carried the dead space. The Preview tab itself is the on/off
+    switch, so Wanted.ShowPreview is no longer shown; the field stays in the
+    config so older files still load.
+]]
+local function renderPreviewTab()
     styleM.section('Preview')
-    styleM.toggle('Preview', 'wtdPreview', Wanted.ShowPreview, 1)
-    imgui_funcs.CustomTooltip('Show a sample list in every state the formatter can produce,\n' ..
+    imgui.TextDisabled('A sample list in every state the formatter can produce,\n' ..
         'drawn at the list scale with the real colours and spacing.')
-
-    if Wanted.ShowPreview[0] then
-        imgui.Spacing()
-        renderPreview()
-    end
+    imgui.Spacing()
+    renderPreview()
 end
 
 --- The tabs this module owns, in bar order. The entry adds Keybinds and
 --- Interface (both shared modules) after these.
 M.TABS = {
-    {id = 'list',   label = 'List',   draw = renderList},
-    {id = 'expiry', label = 'Expiry', draw = renderExpiry},
-    {id = 'window', label = 'Window', draw = renderWindow},
+    {id = 'list',    label = 'List',    draw = renderList},
+    {id = 'expiry',  label = 'Expiry',  draw = renderExpiry},
+    {id = 'window',  label = 'Window',  draw = renderWindow},
+    {id = 'preview', label = 'Preview', draw = renderPreviewTab},
 }
 
 return M
