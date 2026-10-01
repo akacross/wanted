@@ -36,7 +36,7 @@
 ]]
 
 local M = {
-    _VERSION = '0.1.0',
+    _VERSION = '0.1.1',
     id       = 'hrp',
     label    = 'Horizon Roleplay (/wanted)',
     -- this source puts a chat line on the wire; a textdraw source will not
@@ -45,6 +45,7 @@ local M = {
 }
 
 local wantedM = require('wanted.wanted')
+local loginM = require('akacross.login')
 
 --[[
     `table.unpack` is 5.2. It exists in game only because MoonLoader builds
@@ -73,6 +74,7 @@ local deps = {
     gamestate      = function() return 0 end,
     send           = function() end,
     log            = print,
+    login          = loginM,
 }
 
 --[[
@@ -216,6 +218,7 @@ local handlers = {
         pattern = "^__________WANTED LIST__________$",
         action = function()
             wanted.listReceived[0] = true
+            deps.login.markDone('wanted')
             wantedM.checkWantedList("update", nil, nil)
             if not Wanted.Enabled[0] then return end
             return false
@@ -225,6 +228,7 @@ local handlers = {
         name = "No Current Suspects",
         pattern = "^No current wanted suspects%.$",
         action = function()
+            deps.login.markDone('wanted')
             if not Wanted.Enabled[0] then return end
             return false
         end
@@ -234,6 +238,7 @@ local handlers = {
         pattern = "^(.+) %((%d+)%): %{%x+%}(%d+) outstanding charge[s]?%.$",
         action = function(name, id, charges)
             wantedM.updateWantedList("command", "set", name, tonumber(id), tonumber(charges))
+            deps.login.markDone('wanted')
             if not Wanted.Enabled[0] then return end
             return false
         end
@@ -307,9 +312,14 @@ function M.tick()
     if not deps.focused() and not deps.spectating() then return end
     if deps.muted() then return end
 
+    -- lastUpdate starts at zero; that must not spend /wanted on the org line
+    -- while the storage read is starting. Only the first reply ends this gate.
+    local firstReply = not deps.login.state().doneAt.wanted
+    if firstReply and not deps.login.due('wanted') then return end
     if not wantedM.dueForRefresh() then return end
 
-    deps.send(M.command)
+    if deps.send(M.command) == false then return end
+    if firstReply then deps.login.markSent('wanted') end
     wantedM.markRefreshed()
 end
 

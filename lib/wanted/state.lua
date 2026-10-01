@@ -46,10 +46,10 @@
     take them hostage.
 ]]
 
-local M = { _VERSION = '0.1.0' }
+local M = { _VERSION = '0.1.1' }
 
 local gkeys = require('game.keys')
-local td = require('akacross.textdraw')
+local loginM = require('akacross.login')
 
 -- Same nine autobind polls (features.lua). Movement, entering a vehicle,
 -- sprint, fire, crouch, look-behind, walk and jump: anything that means a
@@ -75,7 +75,6 @@ local PAUSE_TIMER = 2.5
 local clock = os.clock
 
 local state = {
-    loadingObjects = false,
     spectating     = false,
     focused        = true,
     afk            = false,
@@ -87,7 +86,7 @@ local state = {
 }
 
 -- ---------------------------------------------------------------- queries
-function M.loadingObjects() return state.loadingObjects end
+function M.loadingObjects() return loginM.loadingObjects() end
 function M.spectating()     return state.spectating end
 function M.focused()        return state.focused end
 function M.afk()            return state.afk end
@@ -113,13 +112,7 @@ function M.pauseWindow() return state.pauseLast + PAUSE_TIMER end
     sent during a load. The words are the signal; the colour is not.
 ]]
 function M.feedTextDraw(text)
-    if type(text) ~= 'string' then return end
-    local plain = td.strip(text)
-    if plain:find('Objects loading', 1, true) then
-        state.loadingObjects = true
-    elseif plain:find('Objects loaded', 1, true) then
-        state.loadingObjects = false
-    end
+    return loginM.feedTextDraw(text)
 end
 
 --- From sampev.onTogglePlayerSpectating.
@@ -204,7 +197,9 @@ end
 --- Test seam.
 function M.reset(clockFn)
     clock = clockFn or os.clock
-    state.loadingObjects, state.spectating, state.focused, state.afk = false, false, true, false
+    loginM.setup{clock = clock}
+    loginM.reset()
+    state.spectating, state.focused, state.afk = false, true, false
     state.pausedLength, state.afkLast, state.afkSentTime, state.pauseLast = 0, 0, 0, 0
     state.started = false
     return M

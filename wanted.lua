@@ -1,6 +1,6 @@
 script_name("wanted")
 script_description("Live wanted list for LEO. Reads Horizon's /wanted listing or Paraiso's wanted textdraw, and draws either as one overlay.")
-script_version("0.2.5")
+script_version("0.2.6")
 script_authors("akacross")
 script_url("https://akacross.net/")
 
@@ -67,6 +67,7 @@ local DEPENDENCIES = {
     {name = 'akacross.window',    var = 'windowM'},
     {name = 'akacross.cursor',    var = 'cursorM'},
     {name = 'akacross.notifications', var = 'notification'},
+    {name = 'akacross.log',       var = 'logM'},
     {name = 'akacross.keybinds',  var = 'keybindsM'},
     {name = 'akacross.imgui_funcs', var = 'imgui_funcs'},
     {name = 'akacross.font_atlas', var = 'fontAtlasM'},
@@ -78,6 +79,7 @@ local DEPENDENCIES = {
     -- startup instead of blowing up inside another module. Same reason
     -- reports.lua lists vkeys.
     {name = 'akacross.textdraw'},
+    {name = 'akacross.login',     var = 'loginM'},
     {name = 'akacross.rp',        var = 'rpM'},        -- mute + identity, derived locally
     {name = 'akacross.claims',    var = 'claimsM', required = false},
     {name = 'akacross.player'},
@@ -106,9 +108,9 @@ local LIB_URL = 'https://gitlab.com/akacross/wanted/-/raw/main/lib/'
 local OWN_FILES = {
     'akacross/claims.lua', 'akacross/colors.lua', 'akacross/config.lua', 'akacross/carbJsonConfig.lua',
     'akacross/cursor.lua', 'akacross/deps.lua', 'akacross/hash.lua', 'akacross/functions.lua',
-    'akacross/notifications.lua',
+    'akacross/notifications.lua', 'akacross/log.lua',
     'akacross/font_atlas.lua', 'akacross/hotkeys.lua', 'akacross/imgui_funcs.lua', 'akacross/interface.lua', 'akacross/keybinds.lua',
-    'akacross/player.lua', 'akacross/rp.lua', 'akacross/scale.lua', 'akacross/source.lua',
+    'akacross/player.lua', 'akacross/rp.lua', 'akacross/login.lua', 'akacross/scale.lua', 'akacross/source.lua',
     'akacross/style.lua', 'akacross/textdraw.lua', 'akacross/ui.lua',
     'akacross/window.lua',
     'akacross/overlay_client.lua', 'akacross/overlay_host.lua',
@@ -225,6 +227,7 @@ local interfaceM    = modules.interfaceM
 local sourceM       = modules.sourceM
 local uiM           = modules.uiM
 local rpM           = modules.rpM
+local loginM        = modules.loginM
 local claimsM       = modules.claimsM
 local stateM        = modules.stateM
 local wantedM       = modules.wantedM
@@ -232,6 +235,11 @@ local chargesM      = modules.chargesM
 local settingsM     = modules.settingsM
 local sourceHrpM    = modules.sourceHrpM
 local sourcePrpM    = modules.sourcePrpM
+
+-- The script's logger (akacross.log): errors and warnings to moonloader.log,
+-- info and above to logs\akacross.log as well, shared with the other mods.
+local logM = modules.logM
+local log = logM.setup{name = scriptName}
 
 local new = imgui.new
 
@@ -324,6 +332,7 @@ Wanted = {
     Stars = new.bool(true),
     Ping = new.bool(false),
     Timer = new.float[1](8.0),
+    LoginDelay = new.float[1](loginM.constants.WANTED_FLOOR_AFTER_READY),
     --[[
         The overlay's own size multiplier, independent of Settings.uiScale on
         purpose. The settings window is a menu you lean into; the list is read
@@ -452,7 +461,7 @@ local function migrateFromAutobind()
         to = wd .. '\\config\\wanted\\',
         files = {'wanted.json', 'charges.json'},
         onCopy = function(name)
-            print(("[%s] migrated %s from autobind"):format(shortName:upper(), name))
+            log.info("migrated %s from autobind", name)
         end,
     }
 end
@@ -494,8 +503,7 @@ local function migrateReporterToggles()
         local value = body:match('"' .. key .. '"%s*:.-(%a+)%s*%]%s*%]')
         if value == 'true' or value == 'false' then
             target[0] = (value == 'true')
-            print(("[%s] migrated %s from autobind (%s)")
-                :format(shortName:upper(), key, value))
+            log.info("migrated %s from autobind (%s)", key, value)
         end
     end
 end
@@ -576,7 +584,7 @@ if claimsM then
     claimsM.claim('wanted.refresh', 'wanted.render')
     local taken = claimsM.deferring('wanted.refresh')
     if taken then
-        print(("[%s] %s owns wanted.refresh; standing down"):format(shortName:upper(), taken))
+        log.info("%s owns wanted.refresh; standing down", taken)
     end
 end
 
@@ -584,6 +592,14 @@ end
 -- request: this mod parses the reply for lawyer status but does not need to be
 -- the one that asks.
 rpM.setup{script = scriptName, claims = claimsM}
+loginM.setup{
+    rp = rpM,
+    log = log.scope('commands'),
+    allowed = function()
+        return stateM.spectating() or (not stateM.afk() and stateM.focused())
+    end,
+    wantedDelay = function() return Wanted.LoginDelay[0] end,
+}
 
 --[[
     Server detection, and it is not optional here.
@@ -615,7 +631,7 @@ local function detectServer()
 
     local profile = rpM.attach()
     if profile then
-        print(("[%s] server: %s (%s)"):format(shortName:upper(), profile.name, profile.id))
+        log.info("server: %s (%s)", profile.name, profile.id)
     end
 end
 
@@ -664,7 +680,7 @@ sourceHrpM.setup{
     loadingObjects = stateM.loadingObjects,
     gamestate      = sampGetGamestate,
     send           = sampSendChat,
-    log            = print,
+    log            = log.scope('source').line,
 }
 
 --[[
@@ -678,7 +694,7 @@ sourcePrpM.setup{
     lawyer    = function() return wanted.lawyer[0] end,
     gamestate = sampGetGamestate,
     send      = sampSendChat,
-    log       = print,
+    log       = log.scope('source').line,
 }
 
 local sources = sourceM.new{label = shortName:upper()}
@@ -835,8 +851,7 @@ imgui.OnInitialize(function()
 
     fontDefaultPath = fontAtlasM.firstExisting(fontPaths)
     if not fontDefaultPath then
-        print(("[%s] no usable font found; the list will draw with the default face")
-            :format(shortName:upper()))
+        log.warn("no usable font found; the list will draw with the default face")
     end
 
     --[[
@@ -855,8 +870,7 @@ imgui.OnInitialize(function()
     rebuildFontAtlas()
 
     if not uiM.available then
-        print(("[%s] icons unavailable - %s; the list will use plain text")
-            :format(shortName:upper(), uiM.unavailableReason() or 'unknown reason'))
+        log.warn("icons unavailable - %s; the list will use plain text", uiM.unavailableReason() or 'unknown reason')
     end
 
     require('akacross.style').apply(ACCENT, ACCENT_DIM)
@@ -965,7 +979,11 @@ windows:add('Wanted', {
     pivot = Wanted.Pivot,
     borderSize = Wanted.BorderSize,
     size = imgui.ImVec2(0, 0),
-    dragging = new.bool(true),
+    -- Movable only while the settings menu is open - fastmap's minimap gate,
+    -- so a stray click during play cannot shove the list across the screen.
+    -- Read through Windows.states each call, so a config reload that replaces
+    -- the states table (see the rebind below) is picked up.
+    dragging = function() return Windows.states.Settings[0] end,
     titlebarHeight = new.int(-1),
     overlay = new.bool(true),
     role = windowM.ROLE_OVERLAY,
@@ -1350,7 +1368,11 @@ function sampev.onServerMessage(color, text)
     -- observes - never returns, never suppresses, contains its own errors.
     -- Ahead of the source, and NOT part of it: these are facts every mod
     -- derives from the same stream, not anything to do with wanted lists.
-    rpM.feed(color, text)
+    local key = rpM.feed(color, text)
+    loginM.feedRp(key)
+    if key == 'welcome' then
+        wanted.lawyer[0], wanted.listReceived[0], wanted.lastUpdate[0] = false, false, 0
+    end
 
     return sources:feedMessage(color, text)
 end
@@ -1361,8 +1383,13 @@ end
     command flips it and the source has to know. Never blocks the command.
 ]]
 function sampev.onSendCommand(command)
+    if command == '/stats' and not loginM.sendingStats() then loginM.manualStatsSent() end
     sources:feedCommand(command)
 end
+
+function sampev.onShowDialog() loginM.feedDialog() end
+function sampev.onSendDialogResponse() loginM.dialogClosed() end
+function sampev.onConnectionRejected() loginM.reset() end
 
 -- Facts this state derives for itself rather than receiving (wanted.state).
 function sampev.onShowTextDraw(id, data)
@@ -1434,7 +1461,7 @@ local pollKeybinds = keybindsM.poller(Keybinds, keyFunctions, {
             and checkChatDialogScoreboardConsolePause(true, true, true, true, true)
     end,
     report = function(name, err)
-        print(("[%s] bind %s error: %s"):format(shortName:upper(), name, tostring(err)))
+        log.error("bind %s error: %s", name, tostring(err))
     end,
 })
 
@@ -1511,22 +1538,27 @@ function main()
             formattedAddChatMessage(("Wanted list: {%06x}%s"):format(
                 Wanted.Enabled[0] and clr_REALGREEN or clr_RED,
                 Wanted.Enabled[0] and "on" or "off"))
+        elseif params:match("^log%f[%A]") then
+            log.reply(params:match("^log%s*(.*)$"), "/wtd log")
         elseif params == "help" then
             formattedAddChatMessage(("v%s - the LEO wanted list."):format(scriptVersion))
             formattedAddChatMessage("{6BB6E8}/wtd{FFFFFF} - settings window")
             formattedAddChatMessage("{6BB6E8}/wtd list{FFFFFF} - show or hide the overlay")
             formattedAddChatMessage("{6BB6E8}/wtd charges{FFFFFF} - the charges menu")
+            formattedAddChatMessage("{6BB6E8}/wtd log{FFFFFF} - what wanted shows in chat")
         else
             Windows.states.Settings[0] = not Windows.states.Settings[0]
         end
     end)
 
-    print(("[%s] ready - /wanted, /wtd, /wtd list, /wtd charges, /wtd help"):format(shortName:upper()))
+    log.info("ready - /wanted, /wtd, /wtd list, /wtd charges, /wtd log, /wtd help")
 
     while true do
         wait(0)
         detectServer()
+        loginM.tick()
         stateM.tick()
+        loginM.tickStats()
         pollKeybinds()
         wantedM.sweep()
         dropStaleListAfterPause()

@@ -40,7 +40,7 @@
     slider is what forced the cramped three-widget rows in the first place.
 ]]
 
-local M = { _VERSION = '0.2.2' }
+local M = { _VERSION = '0.2.3' }
 
 local imgui  = require('akacross.mimgui')
 local scaleM = require('akacross.scale')
@@ -49,6 +49,7 @@ local colors = require('akacross.colors')
 local imgui_funcs = require('akacross.imgui_funcs')
 local uiM     = require('wanted.ui')
 local wantedM = require('wanted.wanted')
+local loginM = require('akacross.login')
 
 local new = imgui.new
 
@@ -377,6 +378,11 @@ local function renderList()
     ]]
     styleM.section('Refresh')
     if isPeriodic() then
+        styleM.labelled('First /wanted after login')
+        imgui.SliderFloat('##wtdLoginDelay', Wanted.LoginDelay,
+            loginM.constants.LOGIN_DELAY_MIN, loginM.constants.LOGIN_DELAY_MAX, '%.0f s')
+        styleM.endLabelled()
+
         styleM.labelled('Refresh every')
         imgui.SliderFloat('##wtdTimer', Wanted.Timer, 8.0, 15.0, '%.0f s')
         styleM.endLabelled()

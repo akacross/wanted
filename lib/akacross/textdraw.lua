@@ -37,7 +37,13 @@
     a game, so a caller normally passes nothing; the tests pass a fake pool.
 ]]
 
-local M = { _VERSION = '0.2.0' }
+local M = { _VERSION = '0.2.1' }
+-- The default for this library's `log` option: the script's logger
+-- (akacross.log, level read from each line's words), or print without it.
+local DEFAULT_LOG do
+    local ok, logM = pcall(require, 'akacross.log')
+    DEFAULT_LOG = (ok and type(logM) == 'table' and logM.scope) and logM.scope('textdraw').line or print
+end
 
 --[[
     The pool is 2048 server textdraws plus 256 player textdraws. admintools
@@ -348,7 +354,7 @@ function M.watch(spec)
         onLost   = spec.onLost,
         interval = 1 / (spec.hz or 2),
         opts     = spec.opts,
-        log      = spec.log or print,
+        log      = spec.log or DEFAULT_LOG,
         id       = nil,
         text     = nil,
         lastSweep = -math.huge,
