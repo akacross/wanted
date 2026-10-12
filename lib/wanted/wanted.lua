@@ -29,7 +29,7 @@
     crash class.
 ]]
 
-local M = { _VERSION = '0.1.1' }
+local M = { _VERSION = '0.2.0' }  -- 0.2.0: the sample list (demoEntries, overlayLines(true))
 
 local imgui = require('akacross.mimgui')
 local uiM   = require('wanted.ui')
@@ -92,7 +92,7 @@ M.getEntryExpiryTime   = getEntryExpiryTime
 --[[
     What the number on a row MEANS, which is not the same on every server.
 
-    Horizon reports outstanding CHARGES. Paraiso's panel reports a WANTED LEVEL
+    Horizon reports outstanding CHARGES. Paraiso's panel reported a WANTED LEVEL
     - its own charge display read "Charges: 1" while the list showed two stars
     - so the text form has to say something different or it states a wrong
     number as fact. The star form is identical either way.
@@ -113,8 +113,8 @@ local function formatWantedString(entry, usePing, useStars)
             NO ID, NO PARENTHESES - and no (-1) either.
 
             Horizon's listing carries the player id, so there was always one to
-            print. Paraiso's panel carries only a name, and anyone not
-            currently streamed has no id at all. `entry.id or -1` printed the
+            print. Paraiso's panel carried only a name, and anyone not
+            currently streamed had no id at all. `entry.id or -1` printed the
             sentinel as though it were a real slot, which reads as a bug in the
             server rather than as "this person is not nearby".
 
@@ -400,8 +400,11 @@ function M.centreY(windowHeight, lineCount, lineHeight, textHeight)
     return (windowHeight - M.blockHeight(lineCount, lineHeight, textHeight)) / 2
 end
 
-local function renderOverlay(textLines, windowSize)
-    if (not afkFn() or not Wanted.ShowAFK[0]) or spectatingFn() then
+--- `sample`: the lines are the sample list, drawn while the settings window
+--- is open or the layout is edited. The AFK line never replaces it - the timer
+--- runs on keys, and positioning the list with the mouse alone sets it off.
+local function renderOverlay(textLines, windowSize, sample)
+    if sample or (not afkFn() or not Wanted.ShowAFK[0]) or spectatingFn() then
         local lineHeight = imgui.GetTextLineHeightWithSpacing()
         local textHeight = imgui.GetTextLineHeight()
         local startY = M.centreY(windowSize.y, #textLines, lineHeight, textHeight)
@@ -445,10 +448,56 @@ local function renderOverlay(textLines, windowSize)
     end
 end
 
---- The lines the overlay should show for the current list.
-local function overlayLines()
+-- ------------------------------------------------------------ sample list
+--[[
+    The sample list: one entry per state the formatter can produce. The
+    settings window's Preview tab draws it, and so does the overlay itself while
+    the settings window is open or the layout is edited and there is no real
+    list to place - nobody wanted, no listing yet, a character without /wanted -
+    so the list can be put where it belongs before anyone is on it.
+
+    `demo = true` is load-bearing: the formatter reads it to use entry.ping
+    instead of calling sampGetPlayerPing on a fake id, and to treat the
+    timestamp as 0 so the countdown does not run away.
+]]
+local demoEntries = {}
+do
+    local states = {
+        {charges = 0, active = false, disconnected = true, ping = 55, id = 25},
+        {charges = 0, active = false, processed = true,    ping = 56, id = 22},
+        {charges = 0, active = false, cleared = true,      ping = 57, id = 39},
+        {charges = 0, active = false, lawyerd = true,      ping = 58, id = 45},
+        {charges = 6, active = true,                       ping = 59, id = 55},
+        {charges = 4, active = true,                       ping = 60, id = 68},
+    }
+    for _, s in ipairs(states) do
+        demoEntries[#demoEntries + 1] = {
+            name = 'Player Name',
+            id = s.id,
+            charges = s.charges,
+            timestamp = -1,
+            active = s.active,
+            lawyerd = s.lawyerd or false,
+            disconnected = s.disconnected or false,
+            processed = s.processed or false,
+            cleared = s.cleared or false,
+            updated = s.active,
+            markedDeactivated = not s.active,
+            demo = true,
+            ping = s.ping
+        }
+    end
+end
+
+--- The lines the overlay should show for the current list, or for the sample
+--- list when `sample` is true.
+local function overlayLines(sample)
     local lines = {}
-    if Wanted.List and #Wanted.List > 0 then
+    if sample then
+        for _, entry in ipairs(demoEntries) do
+            lines[#lines + 1] = formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0])
+        end
+    elseif Wanted.List and #Wanted.List > 0 then
         for _, entry in ipairs(Wanted.List) do
             lines[#lines + 1] = formatWantedString(entry, Wanted.Ping[0], Wanted.Stars[0])
         end
@@ -469,5 +518,6 @@ M.markRefreshed      = markRefreshed
 M.armRefresh         = armRefresh
 M.renderOverlay      = renderOverlay
 M.overlayLines       = overlayLines
+M.demoEntries        = demoEntries
 
 return M

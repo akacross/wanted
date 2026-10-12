@@ -1,15 +1,20 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("wanted")
-script_description("Live wanted list for LEO. Reads Horizon's /wanted listing or Paraiso's wanted textdraw, and draws either as one overlay.")
-script_version("0.2.6")
+script_description("Live wanted list for LEO. Reads Horizon's /wanted listing and draws it as an overlay.")
+script_version("0.2.7")
 script_authors("akacross")
-script_url("https://akacross.net/")
+script_url("https://gitlab.com/akacross/wanted")
+
+-- Profiler first (akacross.perf): it has to see every wait() and event handler
+-- this script registers. Inert until /perf turns it on for every mod at once.
+do local ok, perf = pcall(require, 'akacross.perf'); if ok then perf.setup{env = getfenv(1)} end end
 
 --[[
     wanted - the LEO wanted list, extracted from autobind (SPLIT_RP.md B3).
 
     Scaffolded from driving.lua, which is the template the previous two
     extractions settled on: self-heal, akacross.deps, a namespaced config set,
-    akacross.window, and an owns() predicate over akacross.claims.
+    akacross.window, and an claimSet:owns() predicate over akacross.claims.
 
     WHAT MAKES THIS ONE DIFFERENT FROM DRIVING AND FASTMAP
     ------------------------------------------------------
@@ -49,6 +54,9 @@ local scriptVersion = thisScriptRef.version
 -- carbCrosshair.lua:824 is the reference implementation.
 local terminating = false
 local shortName     = "wtd"
+local MOD_ID        = 'wanted'
+local REPO_URL      = 'https://gitlab.com/akacross/wanted'
+local RELEASE_REF   = 'v' .. scriptVersion
 
 -- ---------------------------------------------------------------------------
 -- Dependencies
@@ -65,23 +73,29 @@ local DEPENDENCIES = {
     {name = 'akacross.scale',     var = 'scaleM'},
     {name = 'akacross.config',    var = 'configM'},
     {name = 'akacross.window',    var = 'windowM'},
+    {name = 'akacross.app',       var = 'appM'},
+    {name = 'akacross.updater',       var = 'updaterM'},   -- the release flow (UI-free)
+    {name = 'akacross.update_ui',     var = 'updateUiM'},   -- its banner, section and window
+    {name = 'akacross.style',     var = 'styleM'},
     {name = 'akacross.cursor',    var = 'cursorM'},
     {name = 'akacross.notifications', var = 'notification'},
     {name = 'akacross.log',       var = 'logM'},
-    {name = 'akacross.keybinds',  var = 'keybindsM'},
+    {name = 'akacross.commands',  var = 'cmdM'},   -- chat commands, handed back on terminate
+    {name = 'akacross.hotkeys',    var = 'hotkeysM'},   -- the bind set (editor: akacross.keybinds)
     {name = 'akacross.imgui_funcs', var = 'imgui_funcs'},
     {name = 'akacross.font_atlas', var = 'fontAtlasM'},
     {name = 'akacross.interface', var = 'interfaceM'}, -- the shared UI-scale tab
     {name = 'akacross.source',    var = 'sourceM'},    -- the acquisition registry
     -- Declared but NOT bound to a local: wanted.state requires it directly for
-    -- strip(), and the prp source will use the rest of it. Listing it here
+    -- strip(), and a textdraw source would use the rest of it. Listing it here
     -- anyway means a missing lib\akacross\textdraw.lua is reported by name at
     -- startup instead of blowing up inside another module. Same reason
     -- reports.lua lists vkeys.
     {name = 'akacross.textdraw'},
     {name = 'akacross.login',     var = 'loginM'},
     {name = 'akacross.rp',        var = 'rpM'},        -- mute + identity, derived locally
-    {name = 'akacross.claims',    var = 'claimsM', required = false},
+    {name = 'akacross.claims',    var = 'claimsM'},
+    {name = 'akacross.chat_gate_client', var = 'chatGateM', required = false}, -- hide for the client only
     {name = 'akacross.player'},
     {name = 'wanted.ui',          var = 'uiM'},
     {name = 'wanted.state',       var = 'stateM'},
@@ -91,7 +105,6 @@ local DEPENDENCIES = {
     -- acquisition, per server. Phase 2 turns this into a registry selected by
     -- rp.profileId(); today there is one and it is required by name.
     {name = 'wanted.source.hrp',  var = 'sourceHrpM'},
-    {name = 'wanted.source.prp',  var = 'sourcePrpM'},
 }
 
 --[[
@@ -104,7 +117,6 @@ local DEPENDENCIES = {
     are excluded: not ours to redistribute, and a missing one is a broken
     install rather than a missing update.
 ]]
-local LIB_URL = 'https://gitlab.com/akacross/wanted/-/raw/main/lib/'
 local OWN_FILES = {
     'akacross/claims.lua', 'akacross/colors.lua', 'akacross/config.lua', 'akacross/carbJsonConfig.lua',
     'akacross/cursor.lua', 'akacross/deps.lua', 'akacross/hash.lua', 'akacross/functions.lua',
@@ -113,20 +125,36 @@ local OWN_FILES = {
     'akacross/player.lua', 'akacross/rp.lua', 'akacross/login.lua', 'akacross/scale.lua', 'akacross/source.lua',
     'akacross/style.lua', 'akacross/textdraw.lua', 'akacross/ui.lua',
     'akacross/window.lua',
+    'akacross/chat_gate_client.lua', 'akacross/chat_gate.lua', 'akacross/chat_gate_core.lua',
+    'akacross/chat_hook.lua',
     'akacross/overlay_client.lua', 'akacross/overlay_host.lua',
     'akacross/overlay_queue.lua', 'akacross/overlay_painter.lua',
     'akacross/overlay_windows.lua',
     'wanted/charges.lua', 'wanted/settings.lua', 'wanted/state.lua',
     'wanted/ui.lua', 'wanted/wanted.lua',
-    'wanted/source/hrp.lua', 'wanted/source/prp.lua',
+    'wanted/source/hrp.lua',
+    'akacross/draw.lua', 'akacross/draw_imgui.lua', 'akacross/fonts.lua', 'akacross/overlay_toasts.lua',
+    'akacross/render.lua',
+    'akacross/app.lua',
+    'akacross/update_ui.lua', 'akacross/updater.lua',
+    'akacross/commands.lua',
+    'akacross/perf.lua', 'akacross/perf_host.lua',   -- /perf, every mod at once
 }
 
--- BOOTSTRAP: fetch the healer itself, if the healer is what is missing.
--- deps.selfHeal repairs lib/, and it lives in lib/akacross/deps.lua, so it is
--- the one file it cannot restore - and it is exactly the file a partial
--- extraction drops. This native-only stage then reloads. It is the only
--- part that cannot be shared, because it is what makes the shared thing
--- loadable. See lib/akacross/deps.lua.
+-- ---------------------------------------------------------------------------
+-- Bootstrap (BOOT-2/3): the same bytes in every mod - only the identity locals
+-- (MOD_ID, REPO_URL, RELEASE_REF), DEPENDENCIES and OWN_FILES above it differ.
+-- lib/akacross/test/entry_check.lua fails any entry whose copy has drifted.
+-- ---------------------------------------------------------------------------
+
+-- Pinned to THIS release's tag, never a branch. A repair restores the bytes the
+-- installed version shipped; fetching a missing file from main would install
+-- newer code nobody asked for, which is an update - and updates are offered,
+-- never pushed.
+local LIB_URL = REPO_URL .. '/-/raw/' .. RELEASE_REF .. '/lib/'
+
+-- Stage zero: fetch deps.lua itself when it is the file that is missing or too
+-- old to run deps.prepare. Natives only - it repairs the thing it would import.
 local function bootstrapDeps()
     if type(lua_thread) ~= 'table' or type(downloadUrlToFile) ~= 'function' then
         return false
@@ -135,12 +163,11 @@ local function bootstrapDeps()
     local probe = io.open(path, 'rb')
     local text = probe and probe:read('*a') or ''
     if probe then probe:close() end
-    -- Present AND able to run the shared entry startup (deps 0.8.0 `prepare`). An
-    -- older copy is replaced at most once per script version: the marker stops
-    -- a branch still serving the old file from being refetched every launch.
     if text:find('function deps.prepare', 1, true) then return false end
     if #text > 0 then
-        local markerDir = getWorkingDirectory() .. '\\config\\wanted'
+        -- an old copy is replaced at most once per version: a tag still
+        -- serving it must not be refetched every launch
+        local markerDir = getWorkingDirectory() .. '\\config\\' .. MOD_ID
         local mf = io.open(markerDir .. '\\.depsboot', 'rb')
         local seen = mf and mf:read('*a')
         if mf then mf:close() end
@@ -156,11 +183,9 @@ local function bootstrapDeps()
     local staging = path .. '.new'
     os.remove(staging)
     downloadUrlToFile(LIB_URL .. 'akacross/deps.lua', staging, function(_, status)
-        -- Reload rather than continue: everything below this point has already
-        -- decided what deps is.
         if status == 6 then
             lua_thread.create(function()
-                wait(750)   -- settle: status 6 fires before the handle closes
+                wait(750)   -- status 6 fires before the handle closes
                 if not loadfile(staging) then os.remove(staging) return end
                 os.remove(path)
                 if not os.rename(staging, path) then
@@ -183,27 +208,26 @@ if bootstrapDeps() then
     return
 end
 
---[[
-    Everything after the stage-zero fetch is shared by deps.prepare. Only the
-    release data remains here: dependencies, URLs, paths, version and reload.
-]]
+-- Everything after stage zero is deps.prepare: sync against this release's
+-- manifest (fetched once when absent), self-heal missing files, then load
+-- DEPENDENCIES in order. `repairing` means a download is under way and the
+-- script reloads when it lands, so this instance parks.
 local okDeps, deps = pcall(require, 'akacross.deps')
 if not (okDeps and type(deps) == 'table' and deps.prepare) then
-    print('[WANTED] cannot start - lib/akacross/deps.lua is unavailable')
+    print('[' .. shortName:upper() .. '] cannot start - lib/akacross/deps.lua is unavailable')
     return
 end
 local modules, depReport, repairing = deps.prepare{
     label        = shortName:upper(),
-    mod          = 'wanted',
+    mod          = MOD_ID,
     version      = scriptVersion,
-    manifestUrls = {
-        'https://gitlab.com/akacross/wanted/-/raw/main/lib/wanted/manifest.lua',
-        'https://gitlab.com/akacross/wanted/-/raw/v' .. scriptVersion .. '/lib/wanted/manifest.lua',
+    manifestUrls = {   -- this version's manifest only; deps rejects any other version
+        LIB_URL .. MOD_ID .. '/manifest.lua',
     },
     files        = OWN_FILES,
     baseUrl      = LIB_URL,
-    markerDir    = getWorkingDirectory() .. '\\config\\wanted',
-    reinstallUrl = 'https://gitlab.com/akacross/wanted/-/releases',
+    markerDir    = getWorkingDirectory() .. '\\config\\' .. MOD_ID,
+    reinstallUrl = REPO_URL .. '/-/releases',
     reload       = function() thisScriptRef:reload() end,
     dependencies = DEPENDENCIES,
 }
@@ -211,6 +235,8 @@ if repairing then
     function main() wait(-1) end
     return
 end
+-- deps.load has already printed what is missing and installed a main() that
+-- repeats it in chat; a module cannot abort the chunk that required it.
 if not depReport.ok then return end
 
 local imgui         = modules.imgui
@@ -218,9 +244,13 @@ local sampev        = modules.sampev
 local scaleM        = modules.scaleM
 local configM       = modules.configM
 local windowM       = modules.windowM
+local appM          = modules.appM
+local updaterM   = modules.updaterM
+local updateUiM  = modules.updateUiM
+local styleM        = modules.styleM
 local cursorM       = modules.cursorM
 local notification  = modules.notification
-local keybindsM     = modules.keybindsM
+local hotkeysM      = modules.hotkeysM
 local imgui_funcs   = modules.imgui_funcs
 local fontAtlasM    = modules.fontAtlasM
 local interfaceM    = modules.interfaceM
@@ -229,16 +259,18 @@ local uiM           = modules.uiM
 local rpM           = modules.rpM
 local loginM        = modules.loginM
 local claimsM       = modules.claimsM
+local chatGateM     = modules.chatGateM
+local chatGate      = chatGateM and chatGateM.new() or nil
 local stateM        = modules.stateM
 local wantedM       = modules.wantedM
 local chargesM      = modules.chargesM
 local settingsM     = modules.settingsM
 local sourceHrpM    = modules.sourceHrpM
-local sourcePrpM    = modules.sourcePrpM
 
 -- The script's logger (akacross.log): errors and warnings to moonloader.log,
 -- info and above to logs\akacross.log as well, shared with the other mods.
 local logM = modules.logM
+local cmdM = modules.cmdM
 local log = logM.setup{name = scriptName}
 
 local new = imgui.new
@@ -271,14 +303,11 @@ local new = imgui.new
     autobind's accent is a USER SETTING - the shared module owns the role split,
     not the hue.
 
-    TITLEBAR_FILL is the second argument. window 0.3.0's default onTitleBar lets
-    the bar fill default to the ACTIVE ACCENT, which renders as a solid cyan
-    strip; the look this matches puts the dark panel colour there and keeps the
-    accent for things that are actually live.
+    The title bar is the dark panel colour (#1A2029, akacross.app's default)
+    with the accent kept for things that are actually live.
 ]]
 local ACCENT = {0x3A / 255, 0xCF / 255, 0xDE / 255}          -- autofps cyan #3ACFDE
 local ACCENT_DIM = {0x1C / 255, 0x6E / 255, 0x78 / 255}      -- the resting fill, #1C6E78
-local TITLEBAR_FILL = imgui.ImVec4(0x1A / 255, 0x20 / 255, 0x29 / 255, 1.0)  -- #1A2029
 
 -- akacross.functions does setfenv(1, extra_funcs), so everything that LOOKS
 -- like a global definition in that file (keycheck, PressTypes, formatTimeSeconds,
@@ -345,8 +374,9 @@ Wanted = {
     OverlayScale = new.float[1](1.0),
     --[[
         Hide the server's own wanted panel where there is one, since this mod
-        draws the same list. Paraiso only - Horizon puts its listing in chat,
-        which the handlers already suppress.
+        draws the same list: a source that declares `hidesPanel`. None does
+        today - Paraiso's did, and Horizon puts its listing in chat, which the
+        handlers already suppress.
 
         Restorable: switching this off puts the panel back on the next sweep
         rather than waiting for the server to redraw it, which is why the
@@ -427,13 +457,16 @@ Keybinds = {
     ChargesMenu = {Toggle = new.bool(false), Keys = {}, Types = {}},
 }
 
--- Captured before any config machinery has touched the table: the clear hook
--- empties these lists before cjc snapshots them, so cjc's own "default" for a
--- bind is no keys at all. See akacross.keybinds.
-local KEYBIND_DEFAULTS = keybindsM.captureDefaults(Keybinds)
-local function restoreDefaultKeybinds()
-    keybindsM.restoreDefaults(Keybinds, KEYBIND_DEFAULTS)
-end
+local KEYBIND_ROWS = {
+    {key = 'WantedList', label = 'Toggle Wanted List', trigger = 'KeyPressed',
+     desc = 'Shows or hides the wanted list overlay. Defaults to ALT + W.'},
+    {key = 'ChargesMenu', label = 'Open Charges Menu', trigger = 'KeyPressed',
+     desc = 'Opens the charge selection menu. Unbound by default.'},
+}
+
+-- The bind set (akacross.hotkeys): made before the config loads, so it holds
+-- the shipped chords; `menu` adds the bindable Menu key (unbound).
+local bindSet = hotkeysM.set{binds = Keybinds, rows = KEYBIND_ROWS, menu = Windows.states.Settings, log = log}
 
 -- ---------------------------------------------------------------------------
 -- Config migration: autobind -> wanted
@@ -509,21 +542,54 @@ local function migrateReporterToggles()
 end
 
 -- register() must see the defaults: cjc snapshots them for reset on first load
+-- The release (akacross.updater): the offer-only update flow every mod shares -
+-- the check, the offer, /wtd update, the update window, the "updated from X"
+-- notice. Its state is config/wanted/update.json; the UI half is akacross.update_ui.
+-- The in-game changelog (META-4), newest first: /wtd version and the
+-- "updated to" notice read it. Player-facing lines only.
+local CHANGELOG = {
+    ["0.2.7"] = {
+        "Paraiso is no longer supported. Unity Roleplay is recognised; the list stays empty there until its wanted listing has been captured.",
+        "Lines it hides from chat are hidden for you only; scripts loaded after it still see them.",
+        "Settings are no longer lost when you quit with /q.",
+        "A missing or damaged file is repaired from this version's own copy, never a newer one.",
+        "A Menu key you can bind to open this window (unbound by default).",
+        "Updates are offered, never installed on their own: Interface tab > Updates shows what an update would download, and /wtd update installs it. Checking at startup is off by default.",
+        "Menus and on-screen panels redraw only when something changes or you use them, which leaves more frames for the game; /perf shows what every akacross mod costs per frame.",
+        "A key you have just bound no longer fires on the same press that bound it.",
+        "Closing the game no longer releases graphics objects into a device that is shutting down (a crash on exit).",
+        "The wanted list moves and resizes only while you edit the layout (Interface tab > Edit layout for this mod, Edit all mods for every mod at once, or /layout): drag to move, scroll over it to resize, Escape or Done to finish. Opening the settings window no longer makes it movable.",
+        "While the settings window is open or you edit the layout, the wanted list shows sample entries when there is no one on it, no listing yet, or it is switched off, so you can place it.",
+        "/wtd version shows this list.",
+    },
+}
+
+local release = updaterM.release{
+    changeLog = CHANGELOG,
+    label = 'Wanted', mod = MOD_ID, repo = REPO_URL, version = scriptVersion,
+    scriptPath = thisScriptRef.path, command = '/wtd', log = log,
+    say = function(t) formattedAddChatMessage(t) end,
+    toast = function(text, kind) notification.Notification(scriptName, text, kind or 'info', 8.0) end,
+    reload = function() thisScriptRef:reload() end,
+}
+
 local cfg = configM.open('wanted')
     :register('wanted', Wanted, {
+        schema = {version = 1},
         -- Wanted.List is live runtime data, not settings. cjc would otherwise
         -- merge a stale suspect list out of the file on load and then persist
         -- whoever happened to be wanted at exit.
         clear = function(t) t.List = {} end
     })
-    :register('charges', Charges, {clear = function(t) t.List = {} end})
-    :register('settings', Settings)
-    :register('windows', Windows)
+    :register('charges', Charges, {schema = {version = 1}, clear = function(t) t.List = {} end})
+    :register('settings', Settings, {schema = {version = 1, ranges = {uiScale = {0.5, 2.0}}}})
+    :register('windows', Windows, {schema = {version = 1}})
     :register('keybinds', Keybinds, {
+        schema = {version = 1},
         -- Lists must replace, not merge, or a rebound key accumulates - but
         -- clear ONLY the binds the file will restore, or a bind added in a
         -- later version loads with no keys at all.
-        clear = keybindsM.clearSaved,
+        clear = hotkeysM.clearSaved,
     })
 
 -- "Is this our first run?" must be answered BEFORE migrateFromAutobind, which
@@ -537,7 +603,9 @@ end
 
 -- must run after open() has created config/wanted/ and before load()
 migrateFromAutobind()
+release:register(cfg)   -- config/wanted/update.json
 cfg:load()
+cfg:autosave{quiet = 2000}
 
 -- After load, so cjc's captured defaults stay pristine. See the note on
 -- migrateReporterToggles.
@@ -551,10 +619,9 @@ end
 Wanted.List = {}
 Windows.states.Settings[0] = false
 
-if keybindsM.noneBound(Keybinds) then
-    restoreDefaultKeybinds()
-    cfg:save('keybinds')
-end
+-- A file in which every bind is empty gets the shipped chords back
+-- (akacross.hotkeys); one cleared by hand is left alone.
+bindSet:repair(cfg, 'keybinds')
 
 -- ---------------------------------------------------------------------------
 -- Ownership
@@ -574,24 +641,15 @@ end
     script's parsing (or the reverse, during verification) gets a coherent
     result either way.
 ]]
-local function owns(what)
-    if not claimsM then return true end
-    return claimsM.owns(what)
-end
-
-if claimsM then
-    claimsM.setup{script = scriptName, supersedes = {'autobind'}}
-    claimsM.claim('wanted.refresh', 'wanted.render')
-    local taken = claimsM.deferring('wanted.refresh')
-    if taken then
-        log.info("%s owns wanted.refresh; standing down", taken)
-    end
-end
+-- The claim set (akacross.claims): supersedes autobind's copy, refreshed by
+-- the main loop, handed back on unload. Logs who it stands down for.
+local claimSet = claimsM.join{script = scriptName, supersedes = {'autobind'},
+    claims = {'wanted.refresh', 'wanted.render'}, log = log}
 
 -- Shared roleplay facts. `script` is what claims uses to arbitrate the /stats
 -- request: this mod parses the reply for lawyer status but does not need to be
 -- the one that asks.
-rpM.setup{script = scriptName, claims = claimsM}
+rpM.setup{script = scriptName, claims = claimsM, log = log.scope('rp').line}
 loginM.setup{
     rp = rpM,
     log = log.scope('commands'),
@@ -611,29 +669,9 @@ loginM.setup{
     lawyer gate never opens. The list would simply never appear, with nothing
     in chat or the log to say why.
 
-    RETRIED, not called once: sampGetCurrentServerName() is empty until the
-    connection completes, and a single attempt at load would leave the default
-    profile in place for the whole session - indistinguishable from having no
-    detection at all. attach() returns nil until it has a real answer, so this
-    just keeps asking.
-
-    Guarded on the API existing: akacross.rp gained detection in 0.2.0 and an
-    install carrying an older copy must still load and run, just without it.
+    Detection is rpM.tick() in main(): retried once a second until the
+    connection is up and a profile is known (akacross.rp).
 ]]
-local DETECT_RETRY = 1.0
-local lastDetect = 0
-
-local function detectServer()
-    if not (rpM.attach and rpM.detected) or rpM.detected() then return end
-    local now = os.clock()
-    if (now - lastDetect) < DETECT_RETRY then return end
-    lastDetect = now
-
-    local profile = rpM.attach()
-    if profile then
-        log.info("server: %s (%s)", profile.name, profile.id)
-    end
-end
 
 --[[
     Seed the lawyer flag from the org line as well as from the two explicit
@@ -656,8 +694,10 @@ wantedM.bindState(stateM.afk, stateM.spectating)
 -- ---------------------------------------------------------------------------
 --[[
     HOW THIS CLIENT LEARNS WHO IS WANTED - the one server-specific part of the
-    mod, behind a seam. Horizon answers /wanted in chat; Paraiso has no such
-    command and puts the data in a textdraw (docs/WANTED_SOURCES.md).
+    mod, behind a seam. Horizon answers /wanted in chat; Paraiso had no such
+    command and put the data in a textdraw (docs/WANTED_SOURCES.md). Unity
+    Roleplay has no source until its listing is captured: it runs NGG's
+    script, so Horizon's /wanted handlers are no guide to it.
 
     PHASE 2 REPLACES THIS ASSIGNMENT, and nothing else: a registry picks the
     source from rp.profileId(). Every call site below is already in its final
@@ -672,7 +712,7 @@ wantedM.bindState(stateM.afk, stateM.spectating)
       gamestate/send  natives
 ]]
 sourceHrpM.setup{
-    owns           = owns,
+    owns           = function(what) return claimSet:owns(what) end,
     muted          = rpM.muted,
     afk            = stateM.afk,
     spectating     = stateM.spectating,
@@ -683,23 +723,8 @@ sourceHrpM.setup{
     log            = log.scope('source').line,
 }
 
---[[
-    Paraiso's panel is a toggle, not a listing: this source sends the command
-    ONCE to open the display and then only reads it. The guards it needs are a
-    subset of Horizon's, because it does not spend a chat line periodically.
-]]
-sourcePrpM.setup{
-    owns      = owns,
-    muted     = rpM.muted,
-    lawyer    = function() return wanted.lawyer[0] end,
-    gamestate = sampGetGamestate,
-    send      = sampSendChat,
-    log       = log.scope('source').line,
-}
-
 local sources = sourceM.new{label = shortName:upper()}
 sources:register(sourceHrpM)
-sources:register(sourcePrpM)
 
 --[[
     Selection follows the server, and the initial call is not redundant:
@@ -708,9 +733,10 @@ sources:register(sourcePrpM)
     frame, and onProfile only ever has to correct that.
 
     A server with no source registered goes INERT rather than falling back to
-    whichever one happens to exist - running Horizon's source on Paraiso would
-    send a /wanted on a timer, which there does not refresh anything, it flips
-    the display on and off every eight seconds.
+    whichever one happens to exist - running Horizon's source on Paraiso
+    would have sent a /wanted on a timer, which there flipped the display on
+    and off every eight seconds. On Unity it would send a command whose answer
+    nothing here can read.
 ]]
 sources:selectFor(rpM.profileId())
 if rpM.onProfile then
@@ -755,151 +781,37 @@ local function overlayFontPx()
     return math.max(8, UI_FONT_PX * scaleM.auto() * Wanted.OverlayScale[0])
 end
 
-local fontPaths = {
-    getWorkingDirectory() .. '\\resource\\fonts\\SamsungSans-Medium.ttf',
-    getFolderPath(0x14) .. '\\trebucbd.ttf', -- CSIDL_FONTS, autobind's fallback
-}
-local fontDefaultPath
-
---[[
-    Merge the Font Awesome glyphs into the atlas, immediately after the text
-    face they belong beside.
-
-    THIS IS NOT OPTIONAL DECORATION. The fAwesome table gives codepoints; the
-    glyphs live in fa-solid-900.ttf, and ImGui draws its fallback character -
-    '?' - for any codepoint with no glyph behind it. Skipping this merge is
-    what filled the first in-game wanted list with question marks instead of
-    stars.
-
-    MergeMode folds the icon ranges into the font that was added last, so this
-    must be called after each AddFontFromFileTTF, at that font's size, every
-    time the atlas is built - both here and in the initial bake below.
-]]
-local bakeFonts
-fontData, bakeFonts = fontAtlasM.faceSet{
-    newFloat = new.float,
-    order = FONT_ORDER,
-    sizes = {
-        menu = function() return scaleM.font(UI_FONT_PX) end,
-        overlay = overlayFontPx,
-        xsmall = function() return math.max(8, overlayFontPx() * TICK_RATIO) end,
-    },
-    path = function() return fontDefaultPath end,
-    after = function(_, _, size)
-        if uiM.available then
-            imgui_funcs.loadFontIcons(true, size, uiM.minRange, uiM.maxRange, uiM.iconFont)
-        end
-    end,
-}
-
--- Forward declaration: commitUIScale rebuilds the window sizes and is defined
--- before the registry exists. Without this it resolves `windows` as a nil
--- global and silently skips the resize.
-local windows
-
---[[
-    Re-bake the atlas at the current factor so text is crisp rather than a
-    stretched 1.0x bake. Ordering matters: release the D3D texture BEFORE
-    building the new one, because re-creating without releasing crashes the DX9
-    backend.
-
-    MUST run on the render thread - only ever called from the OnFrame
-    before-frame hook via uiScaleDirty. Calling it from a lua_thread crashes
-    the game.
-]]
---- Add the three faces, in order, with the icons merged beside each. Assumes
---- the atlas has just been cleared: it appends, it does not replace.
-local fontAtlas = fontAtlasM.new{
-    imgui = imgui,
-    scale = scaleM,
-    label = shortName:upper(),
-    build = bakeFonts,
-}
-
-local function rebuildFontAtlas()
-    return fontAtlas:rebuild()
-end
-
 local function buildScaledConstants()
     settingsM.buildScaledConstants()
     chargesM.buildScaledConstants(imgui.ImVec2(scaleM.i(575), scaleM.i(420)))
 end
 
-uiScaleDirty = false
-function commitUIScale()
-    scaleM.recompute(Settings.uiScale[0])
-    rebuildFontAtlas()
-    pcall(function() require('akacross.style').apply(ACCENT, ACCENT_DIM) end)
-    buildScaledConstants()
-    if windows then windows:buildSizes() end
-end
+--[[
+    The UI half every mod shares (akacross.app). The faces in FONT_ORDER, each
+    with the Font Awesome glyphs merged in - NOT optional decoration: skipping
+    the merge is what filled the first in-game wanted list with question marks
+    instead of stars. Re-baked together on every scale commit; `fontData`
+    stays the global the overlay and the panel read.
+]]
+local app = appM.new{
+    imgui = imgui, scale = scaleM, style = styleM, window = windowM, cursor = cursorM,
+    notification = notification, fontAtlas = fontAtlasM, icons = uiM, imguiF = imgui_funcs,
+    name = scriptName, label = shortName:upper(), log = log,
+    alive = function() return not terminating end,
+    accent = ACCENT, accentDim = ACCENT_DIM, uiScale = Settings.uiScale,
+    screenRes = screenRes,
+    fonts = {faces = {
+        {name = 'menu', icons = true},
+        {name = 'overlay', size = overlayFontPx, icons = true},
+        {name = 'xsmall', size = function() return math.max(8, overlayFontPx() * TICK_RATIO) end, icons = true},
+    }},
+    onScale = buildScaledConstants,
+}
+local windows = app.windows
+fontData = app.fonts
 
-imgui.OnInitialize(function()
-    imgui.GetIO().IniFilename = nil
-
-    -- Seed the scale, fold in the OS DPI, THEN record what the atlas is about
-    -- to bake at. Order matters: the bake below reads the factor AFTER the DPI
-    -- fold, so recording fontBakedFactor first would apply DPI twice - once in
-    -- the baked pixel size and again in FontGlobalScale.
-    scaleM.recompute(Settings.uiScale[0])
-    local okDpi, d = pcall(function() return imgui.GetDpiScale() end)
-    scaleM.setDpi(okDpi and d or 1.0)
-    fontAtlas:seed()
-    -- Explicit, not inherited: mimgui's own init sets FontGlobalScale to the
-    -- DPI scale under scaling modes 1 and 2.
-    imgui.GetIO().FontGlobalScale = 1.0
-
-    fontDefaultPath = fontAtlasM.firstExisting(fontPaths)
-    if not fontDefaultPath then
-        log.warn("no usable font found; the list will draw with the default face")
-    end
-
-    --[[
-        A full REBUILD, not an append, and that is the point.
-
-        mimgui has already added trebucbd@14 as font #1 by the time script
-        initialisers run (lib/mimgui/init.lua), and ImGui draws with Fonts[0].
-        Appending our faces here therefore left every menu rendering in
-        mimgui's font at mimgui's size - and only the windows that PUSH a face
-        (the overlay) ever looked right, which is also why the boot state and
-        the post-Apply state could disagree.
-
-        Clearing first makes `menu` - with the icons merged into it - font #0
-        at boot, so boot looks exactly like every rebuild after it.
-    ]]
-    rebuildFontAtlas()
-
-    if not uiM.available then
-        log.warn("icons unavailable - %s; the list will use plain text", uiM.unavailableReason() or 'unknown reason')
-    end
-
-    require('akacross.style').apply(ACCENT, ACCENT_DIM)
-end)
-
-local mousePos = imgui.ImVec2(0, 0)
 local noBackground = imgui.ImVec4(0, 0, 0, 0)
 local overlayMinSize = imgui.ImVec2(0, 0)
-
-windows = windowM.new{
-    screenRes = screenRes,
-    mousePos = mousePos,
-    -- The registry's own bar, with the fill passed in - see TITLEBAR_FILL above.
-    -- Overlays never reach this: the registry only calls the hook for windows
-    -- whose `overlay` flag is false.
-    onTitleBar = function(name, title)
-        local e = windows and windows:get(name)
-        if not e then return end
-        local h = e.titlebarHeight and e.titlebarHeight[0]
-        require('akacross.style').titleBar{
-            title = title,
-            color = TITLEBAR_FILL,
-            -- the number the drag zone uses, so what you can see and what you
-            -- can grab stay one rectangle
-            scaledHeight = (h and h > 0) and h or nil,
-            onClose = function() e.open[0] = false end,
-        }
-    end,
-}
 
 -- ---------------------------------------------------------------------------
 -- The wanted overlay
@@ -914,7 +826,34 @@ windows = windowM.new{
     callback, because the two must agree - measuring one list and drawing
     another is how you get text clipped at the window edge.
 ]]
-local overlayCache = {lines = {}, sizeX = 0, sizeY = 0}
+local overlayCache = {lines = {}, sizeX = 0, sizeY = 0, sample = false}
+
+--[[
+    THE SAMPLE LIST. While the settings window is open or the layout is edited,
+    the list shows wherever it is placed even when there is nothing real to
+    show - nobody wanted ("No current wanted suspects."), no listing yet, a
+    character without /wanted, objects loading, the list switched off - and it
+    shows wanted.wanted's sample entries instead, so it can be put in the right
+    spot before anyone is on it, or before it is switched on. A real list with
+    people on it is always shown as it is.
+
+    Switched off counts as not live: the source stops reading /wanted then
+    (hrp.lua's handlers return early), so the list it left behind is stale.
+    Only another copy owning the list keeps it hidden while placing - that copy
+    draws its own.
+]]
+local function listLive()
+    return Wanted.Enabled[0] and wanted.lawyer[0] and wanted.listReceived[0]
+        and not stateM.loadingObjects()
+end
+
+local function placing()
+    return Windows.states.Settings[0] or windowM.editing()
+end
+
+local function showSample()
+    return placing() and not (listLive() and Wanted.List and #Wanted.List > 0)
+end
 
 --[[
     MEASURING TEXT REQUIRES A LIVE IMGUI FRAME. This must never be called from
@@ -938,7 +877,8 @@ local function updateOverlay()
     local e = windows:get('Wanted')
     if not e then return end
 
-    overlayCache.lines = wantedM.overlayLines()
+    overlayCache.sample = showSample()
+    overlayCache.lines = wantedM.overlayLines(overlayCache.sample)
 
     --[[
         MEASURE UNDER THE FACE THAT WILL DRAW IT. calculateWindowSize reads the
@@ -967,23 +907,25 @@ local function updateOverlay()
 end
 
 windows:add('Wanted', {
+    refresh = 15,   -- a list that changes on events; held in between
     open = Windows.states.Wanted,
     conditions = function()
-        return owns('wanted.render')
-            and Wanted.Enabled[0]
-            and wanted.lawyer[0]
-            and wanted.listReceived[0]
-            and not stateM.loadingObjects()
+        -- placing(): the sample list stands in while the menu is open or
+        -- the layout is edited (see showSample above)
+        return claimSet:owns('wanted.render')
+            and (listLive() or placing())
     end,
     pos = Windows.positions.Wanted,
     pivot = Wanted.Pivot,
     borderSize = Wanted.BorderSize,
     size = imgui.ImVec2(0, 0),
-    -- Movable only while the settings menu is open - fastmap's minimap gate,
-    -- so a stray click during play cannot shove the list across the screen.
-    -- Read through Windows.states each call, so a config reload that replaces
-    -- the states table (see the rebind below) is picked up.
-    dragging = function() return Windows.states.Settings[0] end,
+    -- Moved and resized only while the layout is edited (Interface tab: Edit
+    -- layout / Edit all mods, or /layout), so a stray click during play cannot
+    -- shove the list across the screen. The wheel sets the List scale (a font
+    -- re-bake once the wheel rests).
+    movable = true, label = 'Wanted list',
+    resize = {get = function() return Wanted.OverlayScale end, min = 0.5, max = 3.0,
+        onCommit = function() app:requestScale() end},
     titlebarHeight = new.int(-1),
     overlay = new.bool(true),
     role = windowM.ROLE_OVERLAY,
@@ -1009,7 +951,7 @@ windows:add('Wanted', {
     end,
     draw = function()
         local e = windows:get('Wanted')
-        wantedM.renderOverlay(overlayCache.lines, e and e.size or imgui.ImVec2(0, 0))
+        wantedM.renderOverlay(overlayCache.lines, e and e.size or imgui.ImVec2(0, 0), overlayCache.sample)
     end,
 })
 
@@ -1019,6 +961,7 @@ windows:add('Wanted', {
 local CHARGES_DESIGN = {w = 575, h = 420}
 
 windows:add('Charges', {
+    refresh = 15,
     open = Windows.states.Charges,
     pos = Windows.positions.Charges,
     pivot = imgui.ImVec2(0.5, 0.5),
@@ -1077,7 +1020,6 @@ local SETTINGS_DESIGN = {w = 640, h = 568}
     Every string is cached on the value that decides it. style.card calls these
     once per frame.
 ]]
-local styleM = require('akacross.style')
 
 local cardCache = {onFor = nil, on = '', srcFor = nil, src = '', statusFor = nil, status = ''}
 
@@ -1105,7 +1047,7 @@ end
 --- control: something else owning the feature first, then permission, then the
 --- server, then merely not having data yet.
 local function cardStatus()
-    local taken = claimsM and claimsM.deferring('wanted.render') or nil
+    local taken = claimSet:deferring('wanted.render')
     local count = Wanted.List and #Wanted.List or 0
     local key = taken
         or (not Wanted.Enabled[0] and 'off')
@@ -1119,15 +1061,18 @@ local function cardStatus()
         if taken then
             cardCache.status = ('%s owns the list; this copy is standing down'):format(taken)
         elseif key == 'off' then
-            cardCache.status = 'The overlay is switched off'
+            cardCache.status = 'The overlay is switched off - showing a sample list'
+        -- with this window open the overlay shows the sample list in these
+        -- five cases (showSample), so say so: a list of six "Player Name"s
+        -- on screen should not read as a bug
         elseif key == 'nolawyer' then
-            cardCache.status = 'This character cannot use /wanted'
+            cardCache.status = 'This character cannot use /wanted - showing a sample list'
         elseif key == 'nosource' then
-            cardCache.status = 'No wanted source for this server'
+            cardCache.status = 'No wanted source for this server - showing a sample list'
         elseif key == 'waiting' then
-            cardCache.status = 'Waiting for the first listing'
+            cardCache.status = 'Waiting for the first listing - showing a sample list'
         elseif count == 0 then
-            cardCache.status = 'No current wanted suspects'
+            cardCache.status = 'No current wanted suspects - showing a sample list'
         else
             cardCache.status = ('%d suspect(s) listed'):format(count)
         end
@@ -1139,7 +1084,8 @@ local CARD = {
     title = cardTitle,
     right = cardRight,
     status = cardStatus,
-    tooltip = 'Click to show or hide the wanted list overlay.',
+    tooltip = 'Click to switch the wanted list overlay on or off.\n' ..
+        'While this window is open it shows a sample list when off, to place it by.',
     onClick = function() Wanted.Enabled[0] = not Wanted.Enabled[0] end,
 }
 
@@ -1156,7 +1102,7 @@ local INTERFACE_OPTS = {
     -- onApply raises the flag rather than committing: re-baking the font atlas
     -- is D3D work and must happen in the before-frame hook, on the render
     -- thread.
-    onApply = function() uiScaleDirty = true end,
+    onApply = function() app:requestScale() end,
     scaleTooltip = 'Size of the settings window, the charges menu and every\n' ..
         'tooltip. The wanted list itself has its own scale below.',
     overlays = {
@@ -1169,7 +1115,7 @@ local INTERFACE_OPTS = {
                 'It already grows with your resolution; this is on top of that.',
             -- drag-END only: this re-bakes the font atlas, and one re-bake per
             -- frame of a slider drag would stutter
-            onCommit = function() uiScaleDirty = true end,
+            onCommit = function() app:requestScale() end,
         },
     },
     factors = {
@@ -1180,13 +1126,6 @@ local INTERFACE_OPTS = {
         'Each scale bakes its own face; the list ignores the menu slider by design.',
         "The list's border, padding and alignment are on the Window tab.",
     },
-}
-
-local KEYBIND_ROWS = {
-    {key = 'WantedList', label = 'Toggle Wanted List', trigger = 'KeyPressed',
-     desc = 'Shows or hides the wanted list overlay. Defaults to ALT + W.'},
-    {key = 'ChargesMenu', label = 'Open Charges Menu', trigger = 'KeyPressed',
-     desc = 'Opens the charge selection menu. Unbound by default.'},
 }
 
 --[[
@@ -1205,7 +1144,7 @@ local TABS = {}
 for _, tab in ipairs(settingsM.TABS) do TABS[#TABS + 1] = tab end
 TABS[#TABS + 1] = {
     id = 'keys', label = 'Keybinds',
-    draw = function() keybindsM.render(Keybinds, KEYBIND_ROWS) end,
+    draw = function() bindSet:render() end,
 }
 TABS[#TABS + 1] = {
     id = 'iface', label = 'Interface',
@@ -1215,6 +1154,7 @@ TABS[#TABS + 1] = {
         INTERFACE_OPTS.uiScale = Settings.uiScale
         INTERFACE_OPTS.overlays[1].cdata = Wanted.OverlayScale
         interfaceM.render(INTERFACE_OPTS)
+        updateUiM.section(release)
     end,
 }
 
@@ -1269,6 +1209,7 @@ windows:add('Wanted Settings', {
     end,
     draw = function()
         styleM.card(CARD)
+        updateUiM.banner(release)
 
         styleM.tabBodies("##wtdTabs", "##wtdBody_", TABS, styleM.tabBodySize)
 
@@ -1281,18 +1222,14 @@ windows:add('Wanted Settings', {
         imgui.SameLine()
         if imgui.Button("Reset to defaults") then
             cfg:reset()
-            -- cjc cannot reset the binds: the clear hook emptied them before it
-            -- captured its defaults, so its "default" is no keys at all.
-            restoreDefaultKeybinds()
-            keybindsM.cancel()   -- an armed rebind now points at a stale chord
+            bindSet:reset()   -- cjc cannot reset binds; the set restores its own
             settingsM.resync()   -- the scratch buffers still hold the old colours
             interfaceM.resync(Settings.uiScale) -- and so does the pending scale
             rebindWindowConfig() -- and the registry may hold replaced cdata
             -- the reset restores states.Settings to its default (closed), which
             -- would slam this window shut mid-tweak
             Windows.states.Settings[0] = true
-            uiScaleDirty = true
-            windows:buildSizes()
+            app:requestScale()
             notification.Notification(scriptName, "Settings reset to defaults.", "warn", 6.0)
         end
         imgui.SameLine()
@@ -1308,46 +1245,14 @@ settingsM.setSourceRegistry(sources)
 -- registry's back: its own "reset this tab" (which restores OverlayScale, so
 -- the atlas has to be re-baked too) and the alignment combo, which needs a
 -- reclamp or the list can end up anchored off-screen.
-settingsM.setSizeCallback(function()
-    uiScaleDirty = true
-    windows:buildSizes()
-end)
+settingsM.setSizeCallback(function() app:requestScale() end)
 settingsM.resync()
 buildScaledConstants()
-windows:buildSizes()
-scaleM.onRebuild(function()
-    buildScaledConstants()
-    windows:buildSizes()
-end)
+scaleM.onRebuild(buildScaledConstants)   -- before app:start()'s buildSizes
 
--- THREE arguments: imgui.OnFrame(cond, beforeFrame, draw). The atlas rebuild
--- MUST go in the before-frame hook, which runs on the render thread BEFORE
--- NewFrame; doing it from the draw callback tears the font out from under the
--- frame ImGui is already building and faults inside cimguidx9.dll.
-local mainFrame = imgui.OnFrame(function() return not terminating end,
-function()
-    if uiScaleDirty then
-        uiScaleDirty = false
-        commitUIScale()
-    end
-end,
-function(player)
-    -- Do NOT touch player.HideCursor / .LockPlayer here: attach() below hands
-    -- both fields to akacross.cursor, which rewrites them every update from the
-    -- live consumer set.
-    mousePos.x, mousePos.y = getCursorPos()
-    -- Inside the frame, so measuring text is legal here and only here.
-    updateOverlay()
-    notification.RenderNotifications()
-    windows:render()
-    notification.RenderModalNotifications()
-end)
-
-cursorM.setup{guards = {spawned = false}}
-cursorM.attach(mainFrame)
-windows:attachCursor(cursorM, scriptName)
-windows:attachLayers(scriptName)
-notification.AttachCursor(cursorM, scriptName)
+-- Inside the frame, so measuring text is legal here and only here.
+updateUiM.attach(release, app)
+app:start{prepare = function() updateOverlay() end}
 
 -- ---------------------------------------------------------------------------
 -- Server messages
@@ -1359,9 +1264,9 @@ notification.AttachCursor(cursorM, scriptName)
     state, and the facts the guard chain needs are spread across claims,
     akacross.rp and wanted.state.
 
-    See docs/WANTED_SOURCES.md - Paraiso has no /wanted command (the data is a
-    textdraw), so acquisition is the one part of this mod that is
-    server-specific and it is now behind a seam.
+    See docs/WANTED_SOURCES.md - Paraiso had no /wanted command (the data was
+    a textdraw), so acquisition is the one part of this mod that is
+    server-specific and it is behind a seam.
 ]]
 function sampev.onServerMessage(color, text)
     -- Shared roleplay facts (SPLIT_RP.md A3): mute, name, org, lawyer. Only
@@ -1373,14 +1278,21 @@ function sampev.onServerMessage(color, text)
     if key == 'welcome' then
         wanted.lawyer[0], wanted.listReceived[0], wanted.lastUpdate[0] = false, false, 0
     end
+    -- The reply to the login /stats this script sent: hidden from the client
+    -- through the gate only. Never `false` - scripts after us need its org line.
+    if chatGate and loginM.ownStatsLine(text) and chatGate:hide(color, text) then return end
 
-    return sources:feedMessage(color, text)
+    -- A hidden or rewritten line still reaches every script after this one
+    -- as the server sent it; the chat gate applies it for the client only.
+    local result = sources:feedMessage(color, text)
+    if chatGate then return chatGate:route(color, text, result) end
+    return result
 end
 
 --[[
     What the player typed. Forwarded because a source may use the same command
-    the player does: Paraiso's wanted panel is a toggle, so a hand-typed
-    command flips it and the source has to know. Never blocks the command.
+    the player does: a toggled panel (Paraiso's was one) flips when the player
+    types the command, and the source has to know. Never blocks the command.
 ]]
 function sampev.onSendCommand(command)
     if command == '/stats' and not loginM.sendingStats() then loginM.manualStatsSent() end
@@ -1431,6 +1343,9 @@ local keyFunctions = {
     onWindowMessage and this is it.
 ]]
 function onWindowMessage(msg, wparam, lparam)
+    -- An armed rebind takes the key first (Escape included: it cancels the
+    -- rebind rather than closing the menu).
+    if bindSet:message(msg, wparam) then return end
     -- Escape closes the focused menu instead of opening the game's pause screen.
     if windowM.escapeKey(msg, wparam, lparam) then return end
 
@@ -1439,31 +1354,7 @@ function onWindowMessage(msg, wparam, lparam)
     elseif msg == 8 then
         stateM.feedFocus(false)
     end
-
-    -- WM_KEYDOWN / WM_SYSKEYDOWN only: KEYUP would bind on release, and CHAR
-    -- gives a character rather than a key.
-    if msg == 256 or msg == 260 then
-        -- Never steal keys destined for chat or a dialog, even mid-rebind: the
-        -- capture consumes the message, so arming a rebind and then typing
-        -- would swallow the user's text.
-        if not checkChatDialogScoreboardConsolePause(true, true, false, true, false) then
-            return
-        end
-        if keybindsM.captureMessage(msg, wparam) then
-            consumeWindowMessage(true, false)
-        end
-    end
 end
-
-local pollKeybinds = keybindsM.poller(Keybinds, keyFunctions, {
-    allow = function()
-        return not keybindsM.isCapturing()
-            and checkChatDialogScoreboardConsolePause(true, true, true, true, true)
-    end,
-    report = function(name, err)
-        log.error("bind %s error: %s", name, tostring(err))
-    end,
-})
 
 -- ---------------------------------------------------------------------------
 -- Staleness
@@ -1497,9 +1388,11 @@ end
 -- ---------------------------------------------------------------------------
 function main()
     if not isSampLoaded() then return end
+    -- the SA-MP API is SAMPFUNCS' (and it needs CLEO for its opcodes)
+    if not isSampfuncsLoaded() then log.error('SAMPFUNCS (with CLEO) is required - not starting') return end
     while not isSampAvailable() do wait(100) end
+    release:start()   -- the post-update notice, then the startup check when turned on
 
-    if claimsM then claimsM.refresh() end
 
     --[[
         /wanted is ours now: autobind stopped registering it when its slice was
@@ -1512,7 +1405,7 @@ function main()
         the command did under autobind, and with the overlay off it falls
         through to the server's own /wanted so the reply still arrives.
     ]]
-    sampRegisterChatCommand("wanted", function()
+    cmdM.register("wanted", function()
         if not Wanted.Enabled[0] or not wanted.lawyer[0] then
             sampSendChat("/wanted")
             return
@@ -1529,8 +1422,11 @@ function main()
         sampAddChatMessage("________________________________", clr_ORANGE)
     end)
 
-    sampRegisterChatCommand("wtd", function(params)
+    cmdM.register("wtd", function(params)
         params = (params or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        local logArgs = params:match('^%s*[Ll][Oo][Gg]%f[%A]%s*(.-)%s*$')
+        if logArgs then log.reply(logArgs, '/wtd log') return end
+        if release:command(params) then return end   -- /wtd update
         if params == "charges" then
             Windows.states.Charges[0] = not Windows.states.Charges[0]
         elseif params == "list" then
@@ -1538,8 +1434,6 @@ function main()
             formattedAddChatMessage(("Wanted list: {%06x}%s"):format(
                 Wanted.Enabled[0] and clr_REALGREEN or clr_RED,
                 Wanted.Enabled[0] and "on" or "off"))
-        elseif params:match("^log%f[%A]") then
-            log.reply(params:match("^log%s*(.*)$"), "/wtd log")
         elseif params == "help" then
             formattedAddChatMessage(("v%s - the LEO wanted list."):format(scriptVersion))
             formattedAddChatMessage("{6BB6E8}/wtd{FFFFFF} - settings window")
@@ -1552,14 +1446,19 @@ function main()
     end)
 
     log.info("ready - /wanted, /wtd, /wtd list, /wtd charges, /wtd log, /wtd help")
+    -- a config file the schema had to reset was backed up first; say where
+    for _, note in ipairs(cfg:notes()) do formattedAddChatMessage(note, clr_YELLOW) end
 
     while true do
         wait(0)
-        detectServer()
+        claimSet:tick()   -- claims refresh every 2 s
+        cfg:poll(getGameTimer())
+        rpM.tick()   -- server detection, once a second until a profile is known
+        if chatGate then chatGate:pump() end
         loginM.tick()
         stateM.tick()
         loginM.tickStats()
-        pollKeybinds()
+        bindSet:poll(keyFunctions)
         wantedM.sweep()
         dropStaleListAfterPause()
         sources:tick(os.clock())
@@ -1574,11 +1473,13 @@ function onScriptTerminate(scr, quitGame)
     -- Close the exit gate first: everything below can yield or fault, and the
     -- renderer must not still be drawing while it does.
     terminating = true
+    pcall(cmdM.release, quitGame)   -- our chat commands; none while the game quits
     -- The suspect list is runtime data and is never persisted (the config
-    -- clear hook drops it), so this saves settings only.
-    if not quitGame then pcall(function() cfg:save() end) end
-    if claimsM then pcall(claimsM.shutdown) end
+    -- clear hook drops it), so this writes pending settings only - on a quit
+    -- too: it is file I/O, and the write is staged with a .bak.
+    pcall(function() cfg:flush() end)
+    claimSet:shutdown()
 end
 
 -- A superseding or superseded script appearing/leaving changes who owns what.
-function onScriptLoad() if claimsM then claimsM.refresh() end end
+function onScriptLoad() claimSet:loaded() end   -- another script came up: look now

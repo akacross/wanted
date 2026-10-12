@@ -40,7 +40,7 @@
     slider is what forced the cramped three-widget rows in the first place.
 ]]
 
-local M = { _VERSION = '0.2.3' }
+local M = { _VERSION = '0.2.5' }  -- 0.2.5: the demo entries live in wanted.wanted (the overlay shows them too)
 
 local imgui  = require('akacross.mimgui')
 local scaleM = require('akacross.scale')
@@ -96,8 +96,8 @@ end
 --[[
     Does the live source refresh on a timer?
 
-    Horizon asks for the list every few seconds; Paraiso pushes it into a
-    textdraw and is asked nothing. `periodic` is how a source says which, and
+    Horizon asks for the list every few seconds; Paraiso pushed it into a
+    textdraw and was asked nothing. `periodic` is how a source says which, and
     the default is true so a source predating the field, or no registry at all,
     keeps the old panel.
 ]]
@@ -138,44 +138,9 @@ function M.buildScaledConstants()
     previewSize = previewSize or imgui.ImVec2(0, 0)
 end
 
--- ------------------------------------------------------------ demo entries
---[[
-    The preview list. One entry per state the formatter can produce, so the
-    user can see what a colour or a toggle actually does without waiting for a
-    real suspect to hit that state.
-
-    `demo = true` is load-bearing: the formatter reads it to use entry.ping
-    instead of calling sampGetPlayerPing on a fake id, and to treat the
-    timestamp as 0 so the countdown does not run away.
-]]
-local demoEntries = {}
-do
-    local states = {
-        {charges = 0, active = false, disconnected = true, ping = 55, id = 25},
-        {charges = 0, active = false, processed = true,    ping = 56, id = 22},
-        {charges = 0, active = false, cleared = true,      ping = 57, id = 39},
-        {charges = 0, active = false, lawyerd = true,      ping = 58, id = 45},
-        {charges = 6, active = true,                       ping = 59, id = 55},
-        {charges = 4, active = true,                       ping = 60, id = 68},
-    }
-    for _, s in ipairs(states) do
-        demoEntries[#demoEntries + 1] = {
-            name = 'Player Name',
-            id = s.id,
-            charges = s.charges,
-            timestamp = -1,
-            active = s.active,
-            lawyerd = s.lawyerd or false,
-            disconnected = s.disconnected or false,
-            processed = s.processed or false,
-            cleared = s.cleared or false,
-            updated = s.active,
-            markedDeactivated = not s.active,
-            demo = true,
-            ping = s.ping
-        }
-    end
-end
+-- The preview list is wanted.wanted's sample list: the overlay draws the same
+-- entries while this window is open and there is no real list to place.
+local demoEntries = wantedM.demoEntries
 
 local EXPIRY_DESC = {
     cleared      = 'Set the expiry time for cleared wanted entries.',
@@ -371,8 +336,8 @@ local function renderList()
 
     --[[
         THE WHOLE SECTION IS ABOUT SENDING, so it only exists on a server this
-        mod sends to. On Paraiso the list arrives in a textdraw the server keeps
-        up to date; the timer would control nothing and the tick - which flashes
+        mod sends to. On a textdraw server (Paraiso was one) the list arrives in
+        a textdraw the server keeps up to date; the timer would control nothing and the tick - which flashes
         when a command goes out - would never flash. Two dead controls and a
         setting that silently does nothing is worse than an explanation.
     ]]

@@ -12,7 +12,7 @@
       READS  the reply out of the chat stream, plus the APB traffic that keeps
              the list warm between refreshes
 
-    Paraiso has no such command - the data is a textdraw - which is the whole
+    Paraiso had no such command - the data was a textdraw - which is the whole
     reason this is a module and not the entry. `M.sends` is what the rest of
     the mod reads instead of assuming: the mute check, the AFK and focus
     guards, the wanted.refresh claim and the Refresh section of the settings
@@ -36,7 +36,7 @@
 ]]
 
 local M = {
-    _VERSION = '0.1.1',
+    _VERSION = '0.1.2',  -- 0.1.2: comments only - Paraiso dropped
     id       = 'hrp',
     label    = 'Horizon Roleplay (/wanted)',
     -- this source puts a chat line on the wire; a textdraw source will not
