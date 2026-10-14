@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("wanted")
 script_description("Live wanted list for LEO. Reads Horizon's /wanted listing and draws it as an overlay.")
-script_version("0.2.7")
+script_version("0.2.8")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/wanted")
 
@@ -124,7 +124,7 @@ local OWN_FILES = {
     'akacross/font_atlas.lua', 'akacross/hotkeys.lua', 'akacross/imgui_funcs.lua', 'akacross/interface.lua', 'akacross/keybinds.lua',
     'akacross/player.lua', 'akacross/rp.lua', 'akacross/login.lua', 'akacross/scale.lua', 'akacross/source.lua',
     'akacross/style.lua', 'akacross/textdraw.lua', 'akacross/ui.lua',
-    'akacross/window.lua',
+    'akacross/window.lua', 'akacross/omp_browser.lua',
     'akacross/chat_gate_client.lua', 'akacross/chat_gate.lua', 'akacross/chat_gate_core.lua',
     'akacross/chat_hook.lua',
     'akacross/overlay_client.lua', 'akacross/overlay_host.lua',
@@ -548,6 +548,9 @@ end
 -- The in-game changelog (META-4), newest first: /wtd version and the
 -- "updated to" notice read it. Player-facing lines only.
 local CHANGELOG = {
+    ["0.2.8"] = {
+        "Hidden while open.mp's in-game server browser (F9) is open, so nothing draws over it; it comes back when the browser closes.",
+    },
     ["0.2.7"] = {
         "Paraiso is no longer supported. Unity Roleplay is recognised; the list stays empty there until its wanted listing has been captured.",
         "Lines it hides from chat are hidden for you only; scripts loaded after it still see them.",
