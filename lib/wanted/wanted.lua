@@ -1,53 +1,30 @@
 --[[
     wanted.wanted - the live wanted list: entries, expiry, formatting and the
-    on-screen overlay.
-
-    Moved out of autobind (lib/autobind/wanted.lua, SPLIT_RP.md phase B3). The
-    list logic is carried across unchanged - it reads `Wanted` (config) and
-    `wanted` (runtime) as globals at call time, and the new entry owns both in
-    its own state, exactly as gearbox/speedo moved for driving.
-
-    THE ONE STRUCTURAL CHANGE: the refresher is split from the sweep.
-
-    autobind's createWantedCommand() did three things in one function - expire
-    stale entries, drop the whole list after a long alt-tab, and decide whether
-    to send /wanted - and the third read six entry globals plus two other
-    features' state machines. Here:
+    on-screen overlay. Reads `Wanted` (config) and `wanted` (runtime) as
+    globals at call time; the entry owns both.
 
         sweep()          expiry only. Pure list work, no globals beyond Wanted.
         staleAfterPause  the alt-tab drop, given a duration to judge.
         dueForRefresh()  the timer question, and only the timer question.
 
-    The entry composes those with its guard chain (wanted.state + akacross.rp),
-    which is where the facts they need actually live now. Same behaviour, but
-    each piece is answerable on its own - and testable without a game.
-
-    Player-id safety is preserved verbatim, because it is a crash fix rather
-    than a style choice: entry.id is nil (never -1) for unstreamed suspects and
-    every native call goes through isValidPlayerId first. See autobind's
-    docs/CRASH_ANALYSIS.md - feeding -1 to sampGetPlayerColor is the HQ-dispatch
-    crash class.
+    The entry composes these with its guard chain (wanted.state + akacross.rp).
+    entry.id is nil (never -1) for an unstreamed suspect, and every native call
+    goes through isValidPlayerId (docs/CRASH_ANALYSIS.md: -1 into
+    sampGetPlayerColor is the HQ-dispatch crash).
 ]]
 
-local M = { _VERSION = '0.2.0' }  -- 0.2.0: the sample list (demoEntries, overlayLines(true))
+local M = { _VERSION = '0.2.1' }
 
 local imgui = require('akacross.mimgui')
 local uiM   = require('wanted.ui')
 
--- imgui_funcs is a plain table of drawing helpers (TextColoredRGB parses the
--- {RRGGBB} colour tags the server and this list both use).
+-- TextColoredRGB parses the {RRGGBB} tags the server and this list use.
 local imgui_funcs = require('akacross.imgui_funcs')
 local playerM = require('akacross.player')
 
---[[
-    Player-id guards come from akacross.player rather than autobind.utils:
-    utils is autobind-owned and pulls in its config paths and log files. The
-    shared player module is the chokepoint every native call here goes through.
-
-    The `id >= 0` test MUST run before sampIsPlayerConnected: the native indexes
-    the SA-MP player pool without bounds-checking, so a negative id is an
-    out-of-bounds read, not a false return.
-]]
+-- Player-id guards from akacross.player, the chokepoint for every native call
+-- here. `id >= 0` runs before sampIsPlayerConnected, which indexes the pool
+-- unchecked.
 local isValidPlayerId = playerM.isValidId
 local safeGetPlayerColor = playerM.color
 local resolvePlayerId = playerM.resolveId
@@ -56,9 +33,7 @@ M.isValidPlayerId   = isValidPlayerId
 M.safeGetPlayerColor = safeGetPlayerColor
 M.resolvePlayerId   = resolvePlayerId
 
--- Capitalise the first letter. autobind gets this from akacross.functions'
--- string metatable patch; spelling it out keeps this module honest about what
--- it needs when that install_globals call is not made.
+-- Capitalise the first letter (local: no dependency on install_globals).
 local function upperFirst(s)
     return (s:gsub('^%l', string.upper))
 end
@@ -85,20 +60,11 @@ M.getEntryExpiryTime   = getEntryExpiryTime
 --[[
     formatWantedString(entry, usePing, useStars) -> string with {RRGGBB} tags
 
-    Two shapes, keyed on whether the suspect still has charges:
       charges > 0   "Name (id): ***"    - live, star or text charge count
       charges == 0  "Name (id) - Cleared (7s)" - on its way out, counting down
-]]
---[[
-    What the number on a row MEANS, which is not the same on every server.
 
-    Horizon reports outstanding CHARGES. Paraiso's panel reported a WANTED LEVEL
-    - its own charge display read "Charges: 1" while the list showed two stars
-    - so the text form has to say something different or it states a wrong
-    number as fact. The star form is identical either way.
-
-    Module-level rather than per-entry because a client is on one server at a
-    time; the active source sets it in start().
+    chargeLabel says what the number means on this server (Horizon reports
+    charges; a server may report a wanted level), set by the active source.
 ]]
 local chargeLabel = 'charges'
 
@@ -109,18 +75,8 @@ end
 
 local function formatWantedString(entry, usePing, useStars)
     if entry.charges > 0 then
-        --[[
-            NO ID, NO PARENTHESES - and no (-1) either.
-
-            Horizon's listing carries the player id, so there was always one to
-            print. Paraiso's panel carried only a name, and anyone not
-            currently streamed had no id at all. `entry.id or -1` printed the
-            sentinel as though it were a real slot, which reads as a bug in the
-            server rather than as "this person is not nearby".
-
-            The ping goes with it: a ping of 0 for someone we cannot see is not
-            a measurement, it is the absence of one.
-        ]]
+        -- No id, no parentheses, and no ping for someone not streamed: (-1) or a
+        -- ping of 0 would read as real values.
         local hasId = entry.demo or isValidPlayerId(entry.id)
         local idInfo = entry.id and (' (%d)'):format(entry.id) or ''
 
@@ -131,9 +87,8 @@ local function formatWantedString(entry, usePing, useStars)
         end
 
         local chargeColor = entry.charges == 6 and Wanted.MostWantedColor or clr_LIGHTGREY
-        -- Stars need BOTH the codepoint table and the merged glyph file; with
-        -- either missing, every star would render as ImGui's '?' fallback, so
-        -- fall back to the text count instead of drawing punctuation.
+        -- Stars need the codepoint table and the merged glyphs; without either,
+        -- the text count (not a row of '?').
         local chargeInfo
         if useStars and uiM.available then
             chargeInfo = string.rep(uiM.icon('STAR'), entry.charges)
@@ -202,14 +157,9 @@ end
 
 --[[
     updateWantedList(updateId, updateType, playerName, playerId, playerCharges)
-
-    updateType is how the charge count moves:
       "add"  one more charge, capped at 6 (the server's own maximum)
       "set"  an absolute count, from a /wanted listing or a return-to-town line
-
-    updateId is the calling handler's label. It is carried for debugging only -
-    autobind never read it either - and kept so the handler tables stay
-    diffable against autobind's.
+    updateId is the calling handler's label, for debugging.
 ]]
 local function updateWantedList(updateId, updateType, playerName, playerId, playerCharges)
     local currentTime = os.clock()
@@ -256,8 +206,8 @@ end
                              id no longer valid   -> disconnected
                              neither              -> lawyerd (charges dropped)
 
-    The inference only ever runs on entries the listing did not touch, which is
-    why `updated` is cleared at the end of each pass rather than at the start.
+    Only entries the listing did not touch are inferred; `updated` clears at
+    the end of each pass.
 ]]
 local function checkWantedList(updateType, playerName, playerId)
     local currentTime = os.clock()
@@ -275,9 +225,7 @@ local function checkWantedList(updateType, playerName, playerId)
                 if entry.active and not entry.markedDeactivated then
                     entry = resetEntry(entry, currentTime)
 
-                    -- safeGetPlayerColor returns a default for a nil/invalid
-                    -- id, so it never matches clr_ORANGE - unstreamed suspects
-                    -- simply are not flagged processed here.
+                    -- An unstreamed suspect (nil id) is never orange here.
                     if safeGetPlayerColor(entry.id) == clr_ORANGE then
                         entry.processed = true
                     end
@@ -295,18 +243,9 @@ local function checkWantedList(updateType, playerName, playerId)
 end
 
 -- --------------------------------------------------------------------- sweep
---[[
-    sweep() - drop expired entries and repair impossible timestamps.
-
-    The two timestamp repairs look odd and are both real. os.clock() is process
-    time, and an entry can end up holding a stamp that is far in the future
-    (<= -20 relative) or far in the past (>= expiry + 15) after a long stall or
-    a mid-session reload. Left alone, the first never expires and the second
-    expires instantly on the next frame, so both are re-stamped to now.
-
-    Iterates backwards: table.remove inside a forward loop skips the element
-    after each removal.
-]]
+-- sweep(): drop expired entries and re-stamp impossible timestamps (far in the
+-- future, <= -20, or the past, >= expiry + 15, after a stall or a reload), which
+-- would never expire or expire at once. Backwards, for table.remove.
 local function sweep()
     local currentTime = os.clock()
 
@@ -330,8 +269,8 @@ local function sweep()
 end
 
 -- ----------------------------------------------------------------- refresh
---- True once Wanted.Timer seconds have passed since the last /wanted went out.
---- The entry adds every other guard; this answers the timer alone.
+--- True once Wanted.Timer seconds have passed since the last /wanted; the entry
+--- adds every other guard.
 local function dueForRefresh()
     return Wanted.Enabled[0] and (Wanted.Timer[0] <= os.clock() - wanted.lastUpdate[0])
 end
@@ -340,31 +279,16 @@ local function markRefreshed()
     wanted.lastUpdate[0] = os.clock()
 end
 
---- Re-arm the refresher so the next send is due in about a SECOND rather than
---- after another full period - used after the list is dropped for staleness.
---- The 1s is autobind's and is kept: the drop fires the instant the window
---- regains focus, and chat is not reliably sendable on that same frame.
+--- Re-arm the refresher for about a second from now (after a staleness drop:
+--- chat is not reliably sendable on the frame focus returns).
 local function armRefresh()
     wanted.lastUpdate[0] = os.clock() - Wanted.Timer[0] + 1
 end
 
 -- ------------------------------------------------------------------ overlay
---[[
-    renderOverlay(textLines) - the draw callback for the Wanted window.
-
-    The window is auto-sized: the entry measures these same lines to set the
-    window size, then this draws them centred inside it. Both halves must agree
-    on the line list, which is why it is passed in rather than rebuilt here.
-]]
---[[
-    The overlay's AFK/spectating text depends on wanted.state, but this module
-    must not require it directly: state.lua pulls in game.keys and the SA-MP
-    natives, which would make every list-logic test need a game. The entry
-    injects the two predicates instead.
-
-    Declared above renderOverlay because it reads them; they are locals, so a
-    missing bindState() call is a nil-call here rather than a silent global.
-]]
+-- renderOverlay(textLines): the Wanted window's draw callback; the entry
+-- measures the same lines to size the window. The AFK/spectating predicates
+-- are injected (wanted.state pulls in natives the list tests do without).
 local afkFn         = function() return false end
 local spectatingFn  = function() return false end
 
@@ -372,37 +296,21 @@ function M.bindState(isAfk, isSpectating)
     afkFn, spectatingFn = isAfk or afkFn, isSpectating or spectatingFn
 end
 
---[[
-    blockHeight(lineCount, lineHeight, textHeight) -> the height N lines
-    actually occupy.
-
-    N-1 GAPS, NOT N. Every line is `textHeight` tall and every gap between two
-    of them is `lineHeight - textHeight`; the last line has no gap under it.
-    The old formula was `lineCount * lineHeight`, which counts a trailing gap
-    that is never drawn, so the block measured one ItemSpacing.y taller than it
-    is and centring pushed it that far up. Measured in moondev at 1.0x: 7px of
-    padding above the text and 11px below, in a window whose padding is 8 on
-    both sides.
-
-    Pure arithmetic, exported, so the off-by-one is a unit test rather than
-    something only a screenshot can catch.
-]]
+-- blockHeight(lineCount, lineHeight, textHeight) -> the height N lines occupy:
+-- N-1 gaps (the last line has none). Pure, unit-tested.
 function M.blockHeight(lineCount, lineHeight, textHeight)
     if lineCount <= 0 then return 0 end
     return (lineCount - 1) * lineHeight + textHeight
 end
 
---- Where to start drawing so a block of `lineCount` lines sits centred in a
---- window `windowHeight` tall. Negative when the text is taller than the
---- window, which is the honest answer - it overflows at both ends rather than
---- being pinned to the top.
+--- Where to start so `lineCount` lines sit centred in `windowHeight`; negative
+--- when the text is taller (it overflows at both ends).
 function M.centreY(windowHeight, lineCount, lineHeight, textHeight)
     return (windowHeight - M.blockHeight(lineCount, lineHeight, textHeight)) / 2
 end
 
---- `sample`: the lines are the sample list, drawn while the settings window
---- is open or the layout is edited. The AFK line never replaces it - the timer
---- runs on keys, and positioning the list with the mouse alone sets it off.
+--- `sample`: the sample list (settings open, layout edited). The AFK line never
+--- replaces it (placing with the mouse alone trips the key timer).
 local function renderOverlay(textLines, windowSize, sample)
     if sample or (not afkFn() or not Wanted.ShowAFK[0]) or spectatingFn() then
         local lineHeight = imgui.GetTextLineHeightWithSpacing()
@@ -411,8 +319,6 @@ local function renderOverlay(textLines, windowSize, sample)
         for i, text in ipairs(textLines) do
             local textSize = imgui_funcs.calcTextSize(text)
             imgui.SetCursorPosX((windowSize.x - textSize.x) / 2)
-            -- no +1 nudge: that was compensating for the miscount above, and
-            -- with the height right it is just one pixel of skew
             imgui.SetCursorPosY(startY + (i - 1) * lineHeight)
             imgui_funcs.TextColoredRGB(text)
         end
@@ -420,16 +326,12 @@ local function renderOverlay(textLines, windowSize, sample)
         local afkText = ('{%06x}You are AFK.'):format(Wanted.AFKTextColor)
         local textSize = imgui_funcs.calcTextSize(afkText)
         imgui.SetCursorPosX((windowSize.x - textSize.x) / 2)
-        -- /2, not the /2.2 this used to carry. That fudge was hiding the same
-        -- miscount for the single-line case.
         imgui.SetCursorPosY((windowSize.y - textSize.y) / 2)
         imgui_funcs.TextColoredRGB(afkText)
     end
 
-    -- The refresh tick: shown for the ~1s after a /wanted goes out, so the
-    -- list visibly proves it is still being refreshed.
-    -- The refresh tick is an icon; with no glyph behind it it would be a
-    -- stray '?' in the corner of the list, so skip it entirely.
+    -- The refresh tick, for ~1s after a /wanted goes out (proof it refreshes);
+    -- skipped without the icon glyph.
     if Wanted.ShowRefresh[0] and uiM.available then
         local timeRemaining = Wanted.Timer[0] - (os.clock() - wanted.lastUpdate[0])
         if timeRemaining >= (Wanted.Timer[0] - 1) and timeRemaining <= Wanted.Timer[0] + 1 then
@@ -449,17 +351,9 @@ local function renderOverlay(textLines, windowSize, sample)
 end
 
 -- ------------------------------------------------------------ sample list
---[[
-    The sample list: one entry per state the formatter can produce. The
-    settings window's Preview tab draws it, and so does the overlay itself while
-    the settings window is open or the layout is edited and there is no real
-    list to place - nobody wanted, no listing yet, a character without /wanted -
-    so the list can be put where it belongs before anyone is on it.
-
-    `demo = true` is load-bearing: the formatter reads it to use entry.ping
-    instead of calling sampGetPlayerPing on a fake id, and to treat the
-    timestamp as 0 so the countdown does not run away.
-]]
+-- The sample list: one entry per formatter state, for the Preview tab and the
+-- overlay being placed with nothing real. `demo = true` makes the formatter use
+-- entry.ping (no native on a fake id) and a zero timestamp.
 local demoEntries = {}
 do
     local states = {
@@ -489,8 +383,7 @@ do
     end
 end
 
---- The lines the overlay should show for the current list, or for the sample
---- list when `sample` is true.
+--- The overlay's lines for the current list, or the sample list.
 local function overlayLines(sample)
     local lines = {}
     if sample then

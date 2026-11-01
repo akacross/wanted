@@ -1,0 +1,39 @@
+{
+    "entries": [
+        {
+            "version": "0.2.10",
+            "changes": [
+                "The akacross libraries it shares with the other akacross mods now update on their own, as Shared runtime in Interface > Updates: a fix to them no longer waits for a new version of this mod."
+            ]
+        },
+        {
+            "version": "0.2.9",
+            "changes": [
+                "Hides under open.mp's in-game server browser (F9) again with open.mp launcher 1.7, whose updated client it did not recognise."
+            ]
+        },
+        {
+            "version": "0.2.8",
+            "changes": [
+                "Hidden while open.mp's in-game server browser (F9) is open, so nothing draws over it; it comes back when the browser closes."
+            ]
+        },
+        {
+            "version": "0.2.7",
+            "changes": [
+                "Paraiso is no longer supported. Unity Roleplay is recognised; the list stays empty there until its wanted listing has been captured.",
+                "Lines it hides from chat are hidden for you only; scripts loaded after it still see them.",
+                "Settings are no longer lost when you quit with /q.",
+                "A missing or damaged file is repaired from this version's own copy, never a newer one.",
+                "A Menu key you can bind to open this window (unbound by default).",
+                "Updates are offered, never installed on their own: Interface tab > Updates shows what an update would download, and /wtd update installs it. Checking at startup is off by default.",
+                "Menus and on-screen panels redraw only when something changes or you use them, which leaves more frames for the game; /perf shows what every akacross mod costs per frame.",
+                "A key you have just bound no longer fires on the same press that bound it.",
+                "Closing the game no longer releases graphics objects into a device that is shutting down (a crash on exit).",
+                "The wanted list moves and resizes only while you edit the layout (Interface tab > Edit layout for this mod, Edit all mods for every mod at once, or /layout): drag to move, scroll over it to resize, Escape or Done to finish. Opening the settings window no longer makes it movable.",
+                "While the settings window is open or you edit the layout, the wanted list shows sample entries when there is no one on it, no listing yet, or it is switched off, so you can place it.",
+                "/wtd version shows this list."
+            ]
+        }
+    ]
+}

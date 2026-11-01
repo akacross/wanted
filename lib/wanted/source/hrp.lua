@@ -1,42 +1,19 @@
 --[[
-    wanted.source.hrp - acquiring the wanted list on Horizon Roleplay.
-
-    A SOURCE owns exactly one thing: how this client LEARNS who is wanted.
-    Everything downstream - the entry list, the expiry sweep, the formatter,
-    the overlay, the settings panel - is server-agnostic already and is not
-    touched by which source is live. See docs/WANTED_SOURCES.md.
-
-    Horizon answers a command. This source therefore:
+    wanted.source.hrp - the wanted list on Horizon Roleplay
+    (docs/WANTED_SOURCES.md). Horizon answers a command, so this source
 
       SENDS  /wanted on a timer, behind the guard chain in tick() below
       READS  the reply out of the chat stream, plus the APB traffic that keeps
              the list warm between refreshes
 
-    Paraiso had no such command - the data was a textdraw - which is the whole
-    reason this is a module and not the entry. `M.sends` is what the rest of
-    the mod reads instead of assuming: the mute check, the AFK and focus
-    guards, the wanted.refresh claim and the Refresh section of the settings
-    panel all exist to protect a chat line, and a textdraw source spends none.
-
-    WHAT MOVED HERE, AND WHAT DID NOT
-
-    The 13 handlers and the guard chain moved verbatim from wanted.lua - same
-    patterns, same order, same suppression semantics, same guards in the same
-    sequence. This was a move, not a rewrite; the behaviour is meant to be
-    bit-identical and the tests in lib/wanted/test/wanted_test.lua exist to say
-    so.
-
-    `rp.feed()` did NOT move. It observes every server line for facts shared
-    across mods (mute, identity) and is not about wanted lists at all, so it
-    stays in the entry's onServerMessage ahead of the call into here.
-
-    DEPENDENCIES ARE INJECTED, and that is what makes the guard chain testable.
-    Each guard names where its fact comes from - claims, a native, wanted.state,
-    akacross.rp - and a test can supply all of them without a game.
+    `M.sends` tells the rest of the mod that the mute check, the AFK and
+    focus guards, the wanted.refresh claim and the Refresh settings apply.
+    rp.feed() stays in the entry (shared facts, not wanted data). Everything
+    is injected, so the guard chain is testable without a game.
 ]]
 
 local M = {
-    _VERSION = '0.1.2',  -- 0.1.2: comments only - Paraiso dropped
+    _VERSION = '0.1.3',
     id       = 'hrp',
     label    = 'Horizon Roleplay (/wanted)',
     -- this source puts a chat line on the wire; a textdraw source will not
@@ -47,23 +24,14 @@ local M = {
 local wantedM = require('wanted.wanted')
 local loginM = require('akacross.login')
 
---[[
-    `table.unpack` is 5.2. It exists in game only because MoonLoader builds
-    LuaJIT with LUAJIT_ENABLE_LUA52COMPAT - the entry used it bare and got away
-    with it - but it is nil on a stock LuaJIT 2.1, which is what the host tests
-    run on. Resolved once here, so the module does not depend on how the
-    interpreter it happens to be loaded into was compiled.
-]]
+-- table.unpack exists in game through LUAJIT_ENABLE_LUA52COMPAT; the host tests'
+-- stock LuaJIT lacks it.
 local unpack = table.unpack or unpack
 
 local CLAIM = 'wanted.refresh'
 
---[[
-    The facts and effects this source cannot derive for itself. Defaults are
-    the safe ones: nothing is owned, nothing is muted, nothing sends - so a
-    source that was never set up is inert rather than firing chat lines with
-    half its guards missing.
-]]
+-- The facts and effects this source cannot derive; the safe defaults own
+-- nothing and send nothing.
 local deps = {
     owns           = function() return false end,
     muted          = function() return false end,
@@ -78,15 +46,13 @@ local deps = {
 }
 
 --[[
-    setup(opts) - inject the above. Every key is optional; anything omitted
-    keeps its safe default.
-
-    opts.owns(claim)      akacross.claims predicate
-    opts.muted()          akacross.rp
-    opts.afk/spectating/focused/loadingObjects()   wanted.state
-    opts.gamestate()      sampGetGamestate
-    opts.send(text)       sampSendChat
-    opts.log(msg)         where a failing handler is reported
+    setup(opts) - inject the above; anything omitted keeps its default.
+        opts.owns(claim)      akacross.claims predicate
+        opts.muted()          akacross.rp
+        opts.afk/spectating/focused/loadingObjects()   wanted.state
+        opts.gamestate()      sampGetGamestate
+        opts.send(text)       sampSendChat
+        opts.log(msg)         where a failing handler is reported
 ]]
 function M.setup(opts)
     for key in pairs(deps) do
@@ -99,19 +65,11 @@ end
 -- Chat handlers
 -- ---------------------------------------------------------------------------
 --[[
-    The 13 handlers this feature owns, sliced out of autobind's 109-row
-    messageHandlersHRP by `name`. Same patterns, same order, same suppression
-    semantics:
+    The 13 handlers, first match wins, by pattern (not colour):
 
         return false  -> hide this line from chat
         return {clr, text} -> replace it
         return nil    -> leave it alone
-
-    autobind buckets its table by message colour for dispatch speed because it
-    has 109 rows to scan per line. Thirteen does not need an index, so this is
-    a flat first-match scan - and matching by pattern alone rather than by
-    colour makes it survive a server colour change, which is the first thing to
-    rot (see akacross.rp's note on the same choice).
 ]]
 local factionChargeReporter, factionArrestReporter
 
@@ -121,9 +79,8 @@ local handlers = {
         pattern = "^HQ:%s*All%s*units%s*APB%s*-%s*Reporter:%s*%{%x+%}(.-)$",
         action = function(reporter)
             factionChargeReporter = reporter
-            -- Suppress only when we are going to merge it into the Suspect
-            -- line below. With the toggle off, both lines print as the server
-            -- sent them.
+            -- Suppressed only to merge it into the Suspect line; with the toggle
+            -- off both lines print as sent.
             if factionChargeReporter and Wanted.HideChargeReporter[0] then
                 return false
             end
@@ -133,9 +90,8 @@ local handlers = {
         name = "Faction APB (Suspect)",
         pattern = "^HQ:%s*Suspect:%s*%{%x+%}(.-)%{%x+%}%s*-%s*Crime:%s*%{%x+%}(.-)$",
         action = function(suspect, crime)
-            -- nil (not -1) for unstreamed APB subjects: the id is stored as
-            -- entry.id and later read by sampGetPlayerColor - feeding -1 there
-            -- is the HQ-dispatch crash class.
+            -- nil (not -1) for an unstreamed subject: entry.id reaches
+            -- sampGetPlayerColor (the HQ-dispatch crash).
             local suspectId = wantedM.resolvePlayerId(suspect:gsub(" ", "_"))
             wantedM.updateWantedList("charged", "add", suspect, suspectId, 1)
 
@@ -203,16 +159,9 @@ local handlers = {
             wantedM.checkWantedList("cleared", suspect, nil)
         end
     },
-    --[[
-        The four /wanted listing lines. They are suppressed only when the
-        overlay is enabled: with it off, the user asked for a chat listing and
-        must get one. That is the same condition autobind used, and it is why
-        each of these returns nil rather than false when Wanted.Enabled is off.
-
-        They are also suppressed only when this script OWNS the refresh - if
-        autobind is the one sending /wanted, hiding its output from chat while
-        drawing nothing of our own would silently eat the listing.
-    ]]
+    -- The four /wanted listing lines are suppressed only with the overlay on
+    -- (off, the user wants the chat listing) and only while this script owns the
+    -- refresh (else autobind's listing would be eaten with nothing drawn).
     {
         name = "Wanted List",
         pattern = "^__________WANTED LIST__________$",
@@ -270,19 +219,14 @@ local handlers = {
 }
 
 --[[
-    feedMessage(color, text) - the entry's onServerMessage forwards here.
-
-    Same contract the handler table has always had, passed straight through to
-    the caller so samp.events can act on it:
+    feedMessage(color, text) - from the entry's onServerMessage:
 
         false        -> hide this line from chat
         {clr, text}  -> replace it
         nil          -> leave it alone
 
-    A handler that throws is reported and ENDS the scan rather than falling
-    through to the next pattern, which is what the entry did: a half-applied
-    handler has already mutated the list, and re-running later patterns over
-    the same line would compound it.
+    A throwing handler is reported and ENDS the scan: it may have mutated the
+    list already.
 ]]
 function M.feedMessage(color, text)
     for _, handler in ipairs(handlers) do
@@ -312,8 +256,8 @@ function M.tick()
     if not deps.focused() and not deps.spectating() then return end
     if deps.muted() then return end
 
-    -- lastUpdate starts at zero; that must not spend /wanted on the org line
-    -- while the storage read is starting. Only the first reply ends this gate.
+    -- lastUpdate starts at zero: no /wanted on the org line while the storage
+    -- read starts. Only the first reply ends this gate.
     local firstReply = not deps.login.state().doneAt.wanted
     if firstReply and not deps.login.due('wanted') then return end
     if not wantedM.dueForRefresh() then return end
@@ -323,18 +267,13 @@ function M.tick()
     wantedM.markRefreshed()
 end
 
---- Re-arm the refresher so the next send is due in about a second rather than
---- after another full period. The entry calls this after dropping a stale list,
---- and asks the SOURCE rather than the timer because a source that does not
---- send has nothing to re-arm.
+--- Re-arm the refresher for about a second from now (after a stale list is
+--- dropped).
 function M.armRefresh()
     wantedM.armRefresh()
 end
 
---- Test seam: forget the half-parsed APB reporter carried between the two
---- lines of a charge. Production never needs it - a reporter is consumed by
---- the Suspect line that follows - but a test that ends mid-charge would
---- otherwise leak it into the next one.
+--- Test seam: forget a half-parsed APB reporter.
 function M.reset()
     factionChargeReporter, factionArrestReporter = nil, nil
     return M

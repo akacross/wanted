@@ -1,46 +1,12 @@
 --[[
-    wanted.settings - the settings window body.
-
-    Carried over from autobind's renderWanted (lib/autobind/wanted.lua), which
-    was one section of the Wanted tab in the big settings window. Same
-    controls, same ranges, same tooltips, so the knobs are where a user of
-    autobind expects to find them.
-
-    WHAT MOVED, AND WHY IT HAD TO
-    -----------------------------
-    autobind kept eleven scratch buffers for this panel as ENTRY globals -
-    wantedRefreshClr, wantedAFKClr, wantedBgClr, wantedBgAlpha, wantedBorderClr,
-    wantedBorderAlpha, mostWantedClr, paddingWanted, and the three
-    wantedPreview* vectors - built at autobind.lua:3065-3196 and read here.
-    They are scratch for THIS panel and nothing else touches them, so they are
-    module state now. That is eleven fewer globals for the GGET audit to have
-    to resolve, and it is why this module needs a resync().
-
-    resync() exists because the buffers are copies. Anything that changes the
-    config behind the panel's back - a factory reset, a config reload - has to
-    push the new values back into them, or the next frame draws the panel from
-    stale scratch and the first click writes the stale value back into the
-    config.
-
-    WHAT THE 0.2 LAYOUT PASS CHANGED, AND WHY
-    -----------------------------------------
-    The controls are the same controls; the layout is not. autobind's version
-    was a run of bare imgui.Text headings, Indent blocks and SameLine chains
-    with per-widget PushItemWidth values as small as 25 scaled pixels - a
-    DragFloat you had to hit a 25px target to move. Read next to reports' panel
-    (the other mod on this runtime) it did not look like the same family.
-
-    So this now uses akacross.style's three helpers, exactly as reports does:
-    section() for a titled divider, labelled() for a fixed label gutter with a
-    uniform control width, and toggle() for On/Off checkboxes on a column grid.
-    Nothing about what the knobs DO changed.
-
-    The one control that went: the two standalone alpha sliders. Both colour
-    editors already carry an AlphaBar, so alpha had two widgets - and the extra
-    slider is what forced the cramped three-widget rows in the first place.
+    wanted.settings - the settings window body, laid out with
+    akacross.style's section(), labelled() and toggle(). Its scratch buffers
+    (colour editors want float arrays, the config holds numbers and ImVec4s)
+    are module state, so anything that changes the config behind the panel -
+    a reset, a reload - must call resync().
 ]]
 
-local M = { _VERSION = '0.2.5' }  -- 0.2.5: the demo entries live in wanted.wanted (the overlay shows them too)
+local M = { _VERSION = '0.2.6' }
 
 local imgui  = require('akacross.mimgui')
 local scaleM = require('akacross.scale')
@@ -61,29 +27,20 @@ local bgClr        = new.float[4](0, 0, 0, 0)
 local borderClr    = new.float[4](0, 0, 0, 0)
 local padding      = new.float[2](0, 0)
 
--- autobind positioned the preview at an absolute offset inside its settings
--- tab; here it is the last thing in a window of its own, so it just flows.
+-- The preview's size vector, built once (values measured per frame).
 local previewSize
 local previewLines = {}
 local noBackground = imgui.ImVec4(0, 0, 0, 0)
 
--- Where a swatch that pairs with a toggle sits, so the On/Off box and the
--- colour beside it line up down the whole panel. Same x reports uses.
+-- Where a swatch beside a toggle sits, so they line up down the panel.
 local SWATCH_X = 195
 
 local onSizeChanged  -- optional callback, set by the entry
 
 function M.setSizeCallback(fn) onSizeChanged = fn end
 
---[[
-    The acquisition registry (akacross.source), so the panel can say which
-    server it thinks it is on and stop offering controls that do nothing there.
-
-    The registry itself rather than a snapshot table: `describe()` and
-    `current()` are cheap reads, and a per-frame snapshot would allocate for
-    nothing. Optional - without it the panel behaves exactly as it did, which
-    is what the tests and any older entry get.
-]]
+-- The acquisition registry (akacross.source), so the panel names the server and
+-- drops controls that do nothing there. Optional: without it the full panel.
 local sources
 
 function M.setSourceRegistry(registry) sources = registry end
@@ -93,14 +50,8 @@ local function activeSource()
     return sources and sources:current() or nil
 end
 
---[[
-    Does the live source refresh on a timer?
-
-    Horizon asks for the list every few seconds; Paraiso pushed it into a
-    textdraw and was asked nothing. `periodic` is how a source says which, and
-    the default is true so a source predating the field, or no registry at all,
-    keeps the old panel.
-]]
+-- Does the live source refresh on a timer? `periodic`, default true (a source
+-- without the field, or no registry).
 local function isPeriodic()
     local src = activeSource()
     if not src then return true end
@@ -113,8 +64,8 @@ local function loadRGB(buf, packed)
     buf[0], buf[1], buf[2] = c.r, c.g, c.b
 end
 
---- Push every scratch buffer back in line with the config. Call after any
---- change made outside this panel (reset, reload).
+--- Push every scratch buffer back in line with the config (after a reset or a
+--- reload).
 function M.resync()
     loadRGB(refreshClr, Wanted.RefreshColor)
     loadRGB(afkClr, Wanted.AFKTextColor)
@@ -130,16 +81,13 @@ function M.resync()
     return M
 end
 
---- Allocate the preview's size vector. Its VALUES are measured per frame in
---- render() - the preview draws at the overlay's own scale now, so a fixed
---- design size would clip the moment that scale left 1.0 - but the vector
---- itself is built here, once, because ImVec2 allocates.
+--- Allocate the preview's size vector once; its values are measured per frame
+--- (it draws at the overlay's own scale).
 function M.buildScaledConstants()
     previewSize = previewSize or imgui.ImVec2(0, 0)
 end
 
--- The preview list is wanted.wanted's sample list: the overlay draws the same
--- entries while this window is open and there is no real list to place.
+-- The preview uses wanted.wanted's sample list (the overlay's, while placed).
 local demoEntries = wantedM.demoEntries
 
 local EXPIRY_DESC = {
@@ -149,9 +97,7 @@ local EXPIRY_DESC = {
     processed    = 'Set the expiry time for processed wanted entries.'
 }
 
--- The config keys are the server's words; these are English. "Lawyerd" in
--- particular is a status name, not a spelling anyone should have to read off a
--- settings row.
+-- The config keys are the server's words; these are the labels.
 local EXPIRY_LABEL = {
     disconnected = 'Disconnected',
     lawyerd      = 'Lawyered',
@@ -159,18 +105,15 @@ local EXPIRY_LABEL = {
     cleared      = 'Cleared',
 }
 
--- Stable order: pairs() over Wanted.Expiry reshuffled these four rows every
--- session, so the slider under the cursor was not the same one next launch.
+-- A stable row order.
 local EXPIRY_ORDER = {'disconnected', 'lawyerd', 'processed', 'cleared'}
 
 -- ------------------------------------------------------------------ render
---- A packed-ARGB colour (the config stores these three as numbers, not as
---- ImVec4) as a swatch in the label gutter. `apply` writes the new number back,
---- because the field is a plain value and cannot be mutated in place.
+--- A packed-ARGB colour (these three are numbers, not ImVec4) as a swatch in the
+--- label gutter; `apply` writes the new number back.
 local RGB_FLAGS = imgui.ColorEditFlags.NoInputs + imgui.ColorEditFlags.NoLabel
 
---- The same, as a swatch-then-label pair on the current line - for the colours
---- that sit beside an On/Off toggle rather than in the label gutter.
+--- The same as a swatch-then-label pair beside an On/Off toggle.
 local function packedSwatch(id, buf, label, apply)
     if imgui.ColorEdit3('##' .. id, buf, RGB_FLAGS) then
         apply(colors.joinARGB(0, buf[0], buf[1], buf[2], true))
@@ -188,15 +131,12 @@ local function packedColor(id, buf, label, apply, tooltip)
     if tooltip then imgui_funcs.CustomTooltip(tooltip) end
 end
 
---- The preview box: the real formatter, the real style values and the real
---- overlay font face, so what it shows is what the list will look like.
+--- The preview box: the real formatter, style values and overlay face.
 local function renderPreview()
     if not previewSize then return end
 
-    -- The overlay has its own baked face (Wanted.OverlayScale), and a preview
-    -- drawn in the menu face would be a preview of a different thing. Pushed
-    -- BEFORE the measurement, because calculateWindowSize reads the current
-    -- font.
+    -- The overlay's own face, pushed before measuring (calculateWindowSize reads
+    -- the current font).
     local pushed = fontData and fontData.overlay and fontData.overlay.ptr
     if pushed then imgui.PushFont(fontData.overlay.ptr) end
 
@@ -207,20 +147,11 @@ local function renderPreview()
     end
 
     local w, h = imgui_funcs.calculateWindowSize(previewLines, Wanted.Padding)
-    --[[
-        Plus the outline pixel. TextColoredRGB draws a 1px black outline by
-        re-drawing each segment offset by one, so an item is one pixel wider and
-        taller than CalcTextSize measured it. The real overlay absorbs that in
-        its padding (the lines are centred, so the extra pixel lands inside);
-        a child sized to exactly the measurement does not, and overflows by one
-        pixel in both axes - which ImGui answers with two scrollbars, and the
-        vertical one then covers the refresh tick in the corner.
-    ]]
+    -- TextColoredRGB's 1px outline makes each item a pixel wider and taller than
+    -- measured: without the slack the child grows two scrollbars.
     local OUTLINE_SLACK = 2
     local avail = imgui.GetContentRegionAvail()
-    -- Never wider than the tab: at a large list scale the demo lines are wider
-    -- than the settings window, and a child that overflows its parent draws a
-    -- horizontal scrollbar over the panel instead of clipping politely.
+    -- Never wider than the tab (an overflowing child scrolls the panel).
     previewSize.x = math.min(w + OUTLINE_SLACK, avail.x)
     previewSize.y = h + OUTLINE_SLACK
 
@@ -239,8 +170,7 @@ local function renderPreview()
 
         if Wanted.ShowRefresh[0] and uiM.available then
             local icon = ('{%06x}%s'):format(Wanted.RefreshColor, uiM.icon('CHECK'))
-            -- the tick face, as the overlay draws it, so the corner mark in the
-            -- preview is the size it will actually be
+            -- The tick face, as the overlay draws it.
             local tick = fontData and fontData.xsmall and fontData.xsmall.ptr
             if tick then imgui.PushFont(tick) end
             local size = imgui_funcs.calcTextSize(icon)
@@ -260,35 +190,20 @@ end
 
 
 --[[
-    THE TABS
-
-    One long scroll became four bodies. The Wanted List tab had six sections in
-    it and a scrollbar from the second section down, so half the panel was
-    below the fold and the preview - the thing you want in view WHILE you edit
-    colours - was the furthest from every control that changes it.
-
-    Split by what you are doing rather than by what the setting is:
+    The tabs, split by what you are doing:
 
       List    what the list contains and how often it refreshes
       Expiry  how long a suspect lingers after they come off it
       Window  what the box looks like
       Preview the box itself, in every state, with those settings applied
       (Keybinds and Interface stay with the entry - they are shared modules)
-
-    Exported as data, the same shape reports uses, so the entry's tab bar is a
-    loop and adding a tab is one table entry rather than another copy of the
-    BeginTabItem/BeginChild/EndChild/EndTabItem dance.
 ]]
 
 local function renderList()
     styleM.section('Wanted list')
 
-    --[[
-        WHICH SERVER, AND HOW. Without this line, "my list is empty" has no
-        answer anywhere in the UI - not whether the mod recognised the server,
-        not whether it has a source for it, not whether that source has found
-        anything yet.
-    ]]
+    -- Which server, and whether its source has found anything: otherwise "my
+    -- list is empty" has no answer.
     if sources then
         imgui.TextDisabled(('Source: %s'):format(sources:describe()))
         local src = activeSource()
@@ -320,11 +235,7 @@ local function renderList()
         function(v) Wanted.MostWantedColor = v end,
         'The colour of the suspect at the top of the list.')
 
-    --[[
-        Only where the server HAS a panel to hide. On Horizon the listing
-        arrives in chat and the handlers already suppress it, so the toggle
-        would be a control with nothing behind it.
-    ]]
+    -- Only where the server has a panel to hide.
     local src = activeSource()
     if src and src.hidesPanel then
         styleM.toggle("Hide server's panel", 'wtdHidePanel', Wanted.HidePanel, 1)
@@ -334,13 +245,7 @@ local function renderList()
             'Turning this off puts their panel back.')
     end
 
-    --[[
-        THE WHOLE SECTION IS ABOUT SENDING, so it only exists on a server this
-        mod sends to. On a textdraw server (Paraiso was one) the list arrives in
-        a textdraw the server keeps up to date; the timer would control nothing and the tick - which flashes
-        when a command goes out - would never flash. Two dead controls and a
-        setting that silently does nothing is worse than an explanation.
-    ]]
+    -- Refresh is about sending: only on a server this mod sends to.
     styleM.section('Refresh')
     if isPeriodic() then
         styleM.labelled('First /wanted after login')
@@ -366,15 +271,8 @@ local function renderList()
         imgui.TextDisabled('and the refresh tick do not apply here.')
     end
 
-    --[[
-        APB traffic is Horizon's chat, and these two fold a pair of its lines
-        into one. A textdraw source never sees them.
-
-        Skipped with an `if`, NOT an early return: everything below this point
-        used to be unreachable on Paraiso, which took the reset button with it.
-        A control that is merely irrelevant should disappear; one that still
-        works must not.
-    ]]
+    -- The two APB folds are Horizon's chat; skipped with an `if`, not an early
+    -- return, so the reset below stays reachable.
     if isPeriodic() then
         styleM.section('APB reports')
         styleM.toggle('Combine charge', 'wtdChargeRep', Wanted.HideChargeReporter, 1)
@@ -394,13 +292,10 @@ local function renderList()
     if imgui.Button('Reset all wanted settings') then
         Wanted('reset')
         M.resync()
-        -- the reset restores OverlayScale too, so the atlas needs re-baking and
-        -- the windows re-measuring - both of which this callback covers
+        -- The reset restores OverlayScale too: a re-bake and a re-measure.
         if onSizeChanged then onSizeChanged() end
     end
-    -- Named for what it resets, not for where it sits: it restores the whole
-    -- Wanted config, which is this tab AND the other two AND the list scale on
-    -- the Interface tab. "Reset this tab" would have been a lie on any of them.
+    -- It restores the whole Wanted config, every tab and the list scale.
     imgui_funcs.CustomTooltip('Restores every wanted setting - list, expiry, window\n' ..
         'appearance and the list scale - to its default.\n' ..
         'Keybinds and the menu scale are not touched.')
@@ -458,8 +353,7 @@ local function renderWindow()
             if imgui.Selectable(pivot.name .. ' ' .. pivot.icon,
                     uiM.comparePivots(Wanted.Pivot, pivot.value)) then
                 Wanted.Pivot.x, Wanted.Pivot.y = pivot.value.x, pivot.value.y
-                -- reclamp: the anchor decides which corner the saved position
-                -- pins, so changing it can put the list off-screen
+                -- Reclamp: the anchor decides which corner the position pins.
                 if onSizeChanged then onSizeChanged() end
             end
         end
@@ -473,13 +367,8 @@ local function renderWindow()
     imgui.TextDisabled('Drag the list with the mouse while this window is open.')
 end
 
---[[
-    The preview has a tab of its own. Sharing the Window tab made that tab the
-    tallest thing in the menu, so the whole menu was sized for it and every
-    other tab carried the dead space. The Preview tab itself is the on/off
-    switch, so Wanted.ShowPreview is no longer shown; the field stays in the
-    config so older files still load.
-]]
+-- The preview has a tab of its own (the tab is its switch; Wanted.ShowPreview
+-- stays in the config so older files load).
 local function renderPreviewTab()
     styleM.section('Preview')
     imgui.TextDisabled('A sample list in every state the formatter can produce,\n' ..
@@ -488,8 +377,7 @@ local function renderPreviewTab()
     renderPreview()
 end
 
---- The tabs this module owns, in bar order. The entry adds Keybinds and
---- Interface (both shared modules) after these.
+--- This module's tabs in bar order; the entry adds Keybinds and Interface.
 M.TABS = {
     {id = 'list',    label = 'List',    draw = renderList},
     {id = 'expiry',  label = 'Expiry',  draw = renderExpiry},
