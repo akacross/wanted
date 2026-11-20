@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("wanted")
 script_description("Live wanted list for LEO. Reads Horizon's /wanted listing and draws it as an overlay.")
-script_version("0.2.10")
+script_version("0.2.11")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/wanted")
 
@@ -1064,19 +1064,26 @@ function main()
     -- a config file the schema had to reset was backed up first; say where
     for _, note in ipairs(cfg:notes()) do formattedAddChatMessage(note, clr_YELLOW) end
 
+    -- Login, /stats, claims, the source and config count in seconds: 20 times
+    -- a second. Only the binds need every frame.
+    local SLOW_EVERY, slowAt = 0.05, -math.huge
     while true do
         wait(0)
-        claimSet:tick()   -- claims refresh every 2 s
-        cfg:poll(getGameTimer())
-        rpM.tick()   -- server detection, once a second until a profile is known
-        if chatGate then chatGate:pump() end
-        loginM.tick()
-        stateM.tick()
-        loginM.tickStats()
         bindSet:poll(keyFunctions)
-        wantedM.sweep()
-        dropStaleListAfterPause()
-        sources:tick(os.clock())
+        local now = os.clock()
+        if now - slowAt >= SLOW_EVERY then
+            slowAt = now
+            claimSet:tick()   -- claims refresh every 2 s
+            cfg:poll(getGameTimer())
+            rpM.tick()   -- server detection, once a second until a profile is known
+            if chatGate then chatGate:pump() end
+            loginM.tick()
+            stateM.tick()
+            loginM.tickStats()
+            wantedM.sweep()
+            dropStaleListAfterPause()
+            sources:tick(now)
+        end
     end
 end
 
