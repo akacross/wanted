@@ -6,7 +6,7 @@
     data source would write.
 ]]
 
-local M = { _VERSION = '0.1.2' }
+local M = { _VERSION = '0.1.3' }
 
 local imgui  = require('akacross.mimgui')
 local scaleM = require('akacross.scale')
@@ -97,7 +97,7 @@ function M.render()
     if not childSize then return end
     local new = imgui.new
 
-    if imgui.BeginChild('charges', childSize, false) then
+    if imgui.BeginChild('charges', childSize) then
         if #charges > 0 then
             imgui.Columns(columns[0], 'ChargesColumns', false)
             for i = 0, columns[0] - 1 do
@@ -143,8 +143,8 @@ function M.render()
                     if conflict then
                         tip = tip .. ('\n\n[Conflict with: %s]'):format(tostring(conflictName))
                     end
-                    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, winPadding)
-                    imgui.PushStyleVarFloat(imgui.StyleVar.WindowRounding, 5)
+                    imgui.PushStyleVar(imgui.StyleVar.WindowPadding, winPadding)
+                    imgui.PushStyleVar(imgui.StyleVar.WindowRounding, 5)
                     imgui.SetTooltip(tip)
                     imgui.PopStyleVar(2)
                 end

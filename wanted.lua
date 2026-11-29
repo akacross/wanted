@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("wanted")
 script_description("Live wanted list for LEO. Reads Horizon's /wanted listing and draws it as an overlay.")
-script_version("0.2.11")
+script_version("0.2.12")
 script_authors("akacross")
 script_url("https://gitlab.com/akacross/wanted")
 

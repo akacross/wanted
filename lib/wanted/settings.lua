@@ -6,7 +6,7 @@
     a reset, a reload - must call resync().
 ]]
 
-local M = { _VERSION = '0.2.6' }
+local M = { _VERSION = '0.2.7' }
 
 local imgui  = require('akacross.mimgui')
 local scaleM = require('akacross.scale')
@@ -159,11 +159,11 @@ local function renderPreview()
         Wanted.ShowBackground[0] and Wanted.BackgroundColor or noBackground)
     imgui.PushStyleColor(imgui.Col.Border,
         Wanted.ShowBorder[0] and Wanted.BorderColor or noBackground)
-    imgui.PushStyleVarFloat(imgui.StyleVar.ChildBorderSize, Wanted.BorderSize[0])
-    imgui.PushStyleVarFloat(imgui.StyleVar.ChildRounding, Wanted.Rounding[0])
-    imgui.PushStyleVarVec2(imgui.StyleVar.WindowPadding, Wanted.Padding)
+    imgui.PushStyleVar(imgui.StyleVar.ChildBorderSize, Wanted.BorderSize[0])
+    imgui.PushStyleVar(imgui.StyleVar.ChildRounding, Wanted.Rounding[0])
+    imgui.PushStyleVar(imgui.StyleVar.WindowPadding, Wanted.Padding)
 
-    if imgui.BeginChild('##previewwanted', previewSize, true) then
+    if imgui.BeginChild('##previewwanted', previewSize, imgui.ChildFlags.Borders) then
         for _, line in ipairs(previewLines) do
             imgui_funcs.TextColoredRGB(line)
         end
