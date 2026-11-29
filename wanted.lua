@@ -1,9 +1,9 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 script_name("wanted")
 script_description("Live wanted list for LEO. Reads Horizon's /wanted listing and draws it as an overlay.")
-script_version("0.2.12")
+script_version("0.2.13")
 script_authors("akacross")
-script_url("https://gitlab.com/akacross/wanted")
+script_url("https://github.com/akacross/wanted")
 
 -- Profiler first (akacross.perf): it has to see every wait() and event handler
 -- this script registers. Inert until /perf turns it on for every mod at once.
@@ -28,7 +28,7 @@ local scriptVersion = thisScriptRef.version
 local terminating = false
 local shortName     = "wtd"
 local MOD_ID        = 'wanted'
-local REPO_URL      = 'https://gitlab.com/akacross/wanted'
+local REPO_URL      = 'https://updates.akacross.com/akacross/wanted'
 local RELEASE_REF   = 'v' .. scriptVersion
 
 -- ---------------------------------------------------------------------------
